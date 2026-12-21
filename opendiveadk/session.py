@@ -249,7 +249,9 @@ class VoiceSession:
     self._stop_requested = asyncio.Event()
     self._queue = LiveRequestQueue()
     self._speaker = audio.Speaker()
-    microphone = audio.Microphone(loop, self._on_mic_chunk)
+    microphone = audio.Microphone(
+        loop, self._on_mic_chunk, device=self._store.get().input_device
+    )
     monitor = asyncio.create_task(self._monitor_playback())
     runner: InMemoryRunner | None = None
     stream: asyncio.Task[None] | None = None

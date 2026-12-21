@@ -18,6 +18,7 @@ import time
 import webview
 
 from opendiveadk import api_key
+from opendiveadk import audio
 from opendiveadk import config
 from opendiveadk import models
 from opendiveadk import platforms
@@ -30,7 +31,7 @@ _UI_DIR = pathlib.Path(__file__).resolve().parent / 'ui'
 # Just the bot circle; grows to _EXPANDED_SIZE while the settings menu or an
 # approval card is open (anchored at the bottom-right corner).
 _WINDOW_SIZE = (112, 112)
-_EXPANDED_SIZE = (260, 400)
+_EXPANDED_SIZE = (260, 460)
 # Below the macOS menu bar (about 25 points tall, more with a notch) and
 # clear of window title bars on Windows and Linux.
 _TOP_MARGIN = 40
@@ -80,6 +81,9 @@ class Controller:
 
   def preferences_message(self) -> state.UiMessage:
     prefs = self._store.get()
+    input_devices = audio.list_input_devices()
+    if prefs.input_device not in input_devices:
+      input_devices = [*input_devices, prefs.input_device]
     return {
         'type': 'preferences',
         'voice_model': prefs.voice_model,
@@ -90,6 +94,8 @@ class Controller:
         'voice_models': models.with_current(
             self._model_choices.voice, prefs.voice_model
         ),
+        'input_device': prefs.input_device,
+        'input_devices': input_devices,
         'has_api_key': bool(os.environ.get('GOOGLE_API_KEY')),
         'api_key_source': api_key.current_source(),
     }
@@ -149,13 +155,13 @@ class Controller:
   ) -> None:
     del prefs  # Read again in preferences_message.
     self.emit(self.preferences_message())
-    if key == 'voice_model':
-      # The Live connection is opened with one model; reconnect to switch.
+    if key in ('voice_model', 'input_device'):
+      # The Live connection or mic stream is bound at session start; reconnect.
       with self._lock:
         running = self._task is not None and not self._task.done()
         self._restart_after_stop = running
       if running:
-        logging.info('Voice model changed; reconnecting')
+        logging.info('%s changed; reconnecting', key)
         self.stop_session()
 
   def _window_guard(self) -> window_guard.WindowGuard:

@@ -30,6 +30,7 @@ ACTION_SCREEN = 'screen'  # Mouse and keyboard only: works in any app.
 ACTION_SCRIPTS = 'scripts'  # Scripts, menus and UI controls only.
 ACTION_MODES = (ACTION_AUTO, ACTION_SCREEN, ACTION_SCRIPTS)
 DEFAULT_SCREEN_MODEL = 'gemini-flash-latest'
+DEFAULT_INPUT_DEVICE = 'default'
 
 THINKING_FAST = 'fast'  # Minimal thinking: quickest steps (default).
 THINKING_BALANCED = 'balanced'  # Low thinking.
@@ -60,6 +61,7 @@ class Preferences:
     action_mode: ACTION_AUTO, ACTION_SCREEN or ACTION_SCRIPTS.
     screen_model: Model for auto and screen modes (needs computer use).
     thinking: One of THINKING_LEVELS, for the worker models.
+    input_device: Microphone name, or DEFAULT_INPUT_DEVICE for system default.
   """
 
   approval_mode: str
@@ -69,6 +71,7 @@ class Preferences:
   action_mode: str = ACTION_AUTO
   screen_model: str = DEFAULT_SCREEN_MODEL
   thinking: str = THINKING_FAST
+  input_device: str = DEFAULT_INPUT_DEVICE
 
 
 class PreferenceStore:

@@ -167,13 +167,14 @@
   const menu = document.getElementById('menu');
   const voiceSelect = document.getElementById('voice-model');
   const screenSelect = document.getElementById('screen-model');
+  const inputSelect = document.getElementById('input-device');
 
-  function fillSelect(select, options, current) {
+  function fillSelect(select, options, current, labelFor) {
     select.replaceChildren();
     (options || [current]).forEach((name) => {
       const option = document.createElement('option');
       option.value = name;
-      option.textContent = name;  // textContent: never HTML.
+      option.textContent = labelFor ? labelFor(name) : name;  // textContent: never HTML.
       option.selected = name === current;
       select.appendChild(option);
     });
@@ -198,6 +199,14 @@
   function renderPreferences(prefs) {
     fillSelect(voiceSelect, prefs.voice_models, prefs.voice_model);
     fillSelect(screenSelect, prefs.screen_models, prefs.screen_model);
+    if (inputSelect && prefs.input_device !== undefined) {
+      fillSelect(
+          inputSelect,
+          prefs.input_devices,
+          prefs.input_device,
+          (name) => (name === 'default' ? 'System default' : name),
+      );
+    }
     if (prefs.has_api_key !== undefined) {
       hasKey = Boolean(prefs.has_api_key);
       keyInput.placeholder = hasKey ? '••••••••  (saved)' : 'Paste your key';
@@ -292,6 +301,11 @@
   voiceSelect.addEventListener('change', () => {
     callPython('set_preference', 'voice_model', voiceSelect.value);
   });
+  if (inputSelect) {
+    inputSelect.addEventListener('change', () => {
+      callPython('set_preference', 'input_device', inputSelect.value);
+    });
+  }
   document.getElementById('api-key-save').addEventListener('click', saveKey);
   keyInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); saveKey(); }
@@ -318,6 +332,8 @@
       screen_model: 'gemini-3.5-flash-lite',
       screen_models: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
       voice_models: ['gemini-4-live', 'gemini-3.8-live'],
+      input_device: 'default',
+      input_devices: ['default', 'Headset (Wireless Earphones)'],
     });
   }
   if (params.get('menu')) toggleMenu(true);
