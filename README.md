@@ -59,9 +59,22 @@ Download the file for your computer from the
 ### Windows
 
 1. Unzip the folder anywhere (for example into `Documents`).
-2. Run `OpenDiveADK\OpenDiveADK.exe`. Windows SmartScreen warns about an
-   unrecognized app: click **More info**, then **Run anyway**.
-3. The window uses the Microsoft Edge WebView2 Runtime, which comes with
+2. Unblock the downloaded files so Windows does not block the unsigned
+   binaries and DLLs. In PowerShell, run:
+
+   ```powershell
+   Get-ChildItem -Recurse "<path-to-extracted-folder>" | Unblock-File
+   ```
+
+   For example:
+
+   ```powershell
+   Get-ChildItem -Recurse "$env:USERPROFILE\Downloads\OpenDiveADK-<version>-windows-x86_64" | Unblock-File
+   ```
+
+3. Run `OpenDiveADK\OpenDiveADK.exe`. If Windows SmartScreen still warns about
+   an unrecognized app, click **More info**, then **Run anyway**.
+4. The window uses the Microsoft Edge WebView2 Runtime, which comes with
    Windows 11 and up-to-date Windows 10. If the bot does not appear, install
    it from [Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/).
 
