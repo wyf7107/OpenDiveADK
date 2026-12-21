@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "opendiveadk"
+version = "0.1.0"
+description = "A voice assistant that sees your screen and operates your computer, built on the Agent Development Kit (ADK) and Gemini Live."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "wyf7107" }]
+keywords = ["voice assistant", "computer use", "gemini", "adk", "agents"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: MacOS X",
+  "Environment :: Win32 (MS Windows)",
+  "Environment :: X11 Applications",
+  "Intended Audience :: End Users/Desktop",
+  "Operating System :: MacOS",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+]
+dependencies = [
+  "google-adk>=2.16",
+  "google-genai>=1.20",
+  "pywebview>=5.0",
+  "sounddevice>=0.4.6",
+  "pyautogui>=0.9.54",
+  "pillow>=10.0",
+  "pyperclip>=1.8",
+  "keyring>=24",
+  # macOS: screen capture below the bot window and the clipboard.
+  "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
+  "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'",
+  # Linux: pywebview's Qt backend through PySide6 (LGPL, installs from pip;
+  # GTK would need system packages instead).
+  "pywebview[pyside6]>=5.0; sys_platform == 'linux'",
+]
+
+[project.optional-dependencies]
+build = ["pyinstaller>=6.6"]
+
+[project.scripts]
+opendiveadk = "opendiveadk.app:main"
+
+[project.urls]
+Homepage = "https://github.com/wyf7107/OpenDiveADK"
+Issues = "https://github.com/wyf7107/OpenDiveADK/issues"
+
+[tool.setuptools.packages.find]
+include = ["opendiveadk*"]
+
+[tool.setuptools.package-data]
+opendiveadk = ["ui/*"]
