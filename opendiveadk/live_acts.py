@@ -83,8 +83,9 @@ INSTRUCTION_TEMPLATE = textwrap.dedent("""\
       %MOD%+F find, Return to submit) over hunting with the mouse.
     - After each action, check its result: screen_changed false means it
       missed or was already done. Look at the new frame, adjust the point
-      and try once more, or use the keyboard. Never say you did something
-      unless the result and the new frame show it.
+      and try once more, or use the keyboard. Never say you opened, switched
+      to, or clicked something without actually calling the tool first and
+      confirming the result and the new frame show it.
     - Do several quick actions in a row without talking in between; say one
       short phrase when you start and one sentence when done.
     - Typing or pasting is not sending. Only press Return or click Send

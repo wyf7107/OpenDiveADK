@@ -34,6 +34,7 @@ function Get-AppLabel($p) {
   if ($d) { return $d }
   return $p.ProcessName
 }
+$_BROWSER_PROCS = @('chrome', 'msedge', 'firefox', 'brave', 'opera', 'vivaldi', 'arc')
 function Find-AppProcess([string]$n) {
   $n = $n.Trim()
   if (-not $n) { return $null }
@@ -44,7 +45,12 @@ function Find-AppProcess([string]$n) {
   }
   foreach ($p in $windows) { if ((Get-AppLabel $p) -ieq $n) { return $p } }
   foreach ($p in $windows) { if (Test-Contains (Get-AppLabel $p) $n) { return $p } }
-  foreach ($p in $windows) { if (Test-Contains $p.MainWindowTitle $n) { return $p } }
+  # Match window title last, skipping browsers so a tab mentioning another app
+  # (e.g. "WeChat" in Chrome) never hijacks switching to that app.
+  foreach ($p in $windows) {
+    if ($_BROWSER_PROCS -contains $p.ProcessName.ToLower()) { continue }
+    if (Test-Contains $p.MainWindowTitle $n) { return $p }
+  }
   return $null
 }
 function Show-AppWindow($p) {
@@ -67,6 +73,15 @@ function Start-NamedApp([string]$n) {
     }
   } catch {}
   if ($app) { Start-Process ('shell:AppsFolder\' + $app.AppID); return }
+  foreach ($root in @(
+      "$env:ProgramData\Microsoft\Windows\Start Menu\Programs",
+      "$env:APPDATA\Microsoft\Windows\Start Menu\Programs")) {
+    if (Test-Path $root) {
+      $lnk = Get-ChildItem -Path $root -Filter '*.lnk' -Recurse -ErrorAction SilentlyContinue |
+        Where-Object { Test-Contains $_.BaseName $n } | Select-Object -First 1
+      if ($lnk) { Start-Process $lnk.FullName; return }
+    }
+  }
   try { Start-Process $n } catch { Start-Process ($n -replace '\s', '') }
 }
 function Use-App([string]$n) {

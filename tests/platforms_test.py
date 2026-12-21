@@ -101,6 +101,7 @@ class WindowsTest(unittest.TestCase):
       script, args = windows.decode_powershell(argv)
       self.assertEqual(args, ['Google Chrome'])
       self.assertIn('Find-AppProcess', script)
+      self.assertIn('_BROWSER_PROCS', script)
     script, args = windows.decode_powershell(
         _WIN.open_url_argv('https://a.com', 'Microsoft Edge'))
     self.assertEqual(args, ['https://a.com', 'Microsoft Edge'])
