@@ -28,6 +28,10 @@ from opendiveadk import skills
 from opendiveadk.platforms import linux
 from opendiveadk.platforms import windows
 
+# Running the Linux bash scripts needs a POSIX system (Git Bash or WSL on
+# Windows have different paths and tools).
+_HAVE_BASH = os.name == 'posix' and bool(shutil.which('bash'))
+
 _MAC = platforms.get('macos')
 _WIN = platforms.get('windows')
 _LINUX = platforms.get('linux')
@@ -147,13 +151,13 @@ class LinuxTest(unittest.TestCase):
     self.assertEqual(argv, ['bash', '-c', 'echo "$1"', 'opendiveadk',
                             '$(rm -rf ~)'])
 
-  @unittest.skipUnless(shutil.which('bash'), 'needs bash')
+  @unittest.skipUnless(_HAVE_BASH, 'needs bash on a POSIX system')
   def test_bash_runs_args_as_data(self):
     argv = linux.bash('printf %s "$1"', ['$(echo hacked)'])
     out = subprocess.run(argv, capture_output=True, text=True, check=True)
     self.assertEqual(out.stdout, '$(echo hacked)')
 
-  @unittest.skipUnless(shutil.which('bash'), 'needs bash')
+  @unittest.skipUnless(_HAVE_BASH, 'needs bash on a POSIX system')
   def test_all_scripts_are_valid_bash(self):
     argvs = [
         _LINUX.open_app_argv('Firefox'),
@@ -178,7 +182,7 @@ class LinuxTest(unittest.TestCase):
     self.assertEqual(_LINUX.click_menu_argv('Gedit', ['File', 'Save'])[3:],
                      ['click_menu', 'Gedit', 'File', 'Save'])
 
-  @unittest.skipUnless(shutil.which('bash'), 'needs bash')
+  @unittest.skipUnless(_HAVE_BASH, 'needs bash on a POSIX system')
   def test_search_files_falls_back_to_home(self):
     with tempfile.TemporaryDirectory() as home:
       pathlib.Path(home, 'Quarterly-Report.pdf').write_text('x')
