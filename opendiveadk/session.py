@@ -107,6 +107,9 @@ class VoiceSession:
         on_action=stream.push_now,
         on_progress=self._tracker.worker_progress,
         capture=capture,
+        locator=live_acts.make_screen_locator(
+            self._api_key, lambda: self._store.get().screen_model
+        ),
     )
     logging.info('Live acts on: streaming the screen to the voice model')
     return actions, stream

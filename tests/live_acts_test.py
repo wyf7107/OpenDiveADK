@@ -283,6 +283,42 @@ class LiveActionsTest(unittest.IsolatedAsyncioTestCase):
     for tool in self._actions().tools():
       self.assertTrue(tool.__doc__, tool.__name__)
 
+  def test_parse_located_box(self):
+    found, pt = live_acts.parse_located_box(
+        '```json\n{"found": true, "box_2d": [400, 300, 500, 500]}\n```'
+    )
+    self.assertTrue(found)
+    self.assertEqual(pt, (400.0, 450.0))
+    self.assertEqual(live_acts.parse_located_box('{"found": false}'),
+                     (False, None))
+
+  async def test_screen_locator_grounds_target_and_blocks_missing(self):
+    self.store.set('approval_mode', preferences.APPROVAL_TURBO)
+    seen = []
+
+    async def capture():
+      return _png('white')
+
+    async def locator(png, target):
+      seen.append((len(png) > 0, target))
+      if target == 'first chat row in WeChat':
+        return (500.0, 500.0)
+      return None
+
+    actions = live_acts.LiveActions(
+        computer=self.computer, store=self.store, confirmer=_Confirmer(True),
+        run_script_tool=self.run_script, capture=capture, locator=locator)
+    # Voice model guessed off-target (412, 147), but locator grounds (500, 500).
+    await actions.click(412, 147, target='first chat row in WeChat')
+    self.assertEqual(self.computer.calls, [('click', 720, 450, 1, 'left')])
+    self.assertEqual(seen, [(True, 'first chat row in WeChat')])
+
+    # If the target is not visible on screen, do not blindly click Chrome.
+    missing = await actions.click(412, 147, target='missing button')
+    self.assertFalse(missing['ok'])
+    self.assertIn('Could not find', missing['error'])
+    self.assertEqual(len(self.computer.calls), 1)
+
 
 if __name__ == '__main__':
   unittest.main()

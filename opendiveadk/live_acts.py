@@ -16,7 +16,9 @@ inside the stream, with no other model in the loop.
 """
 
 import asyncio
+import json
 import logging
+import re
 import textwrap
 import time
 from collections.abc import Awaitable, Callable
@@ -65,8 +67,11 @@ INSTRUCTION_TEMPLATE = textwrap.dedent("""\
       of your actions. The latest frame is the current screen. Your own
       round logo window is not in the frames.
     - Point by coordinates on the latest frame, on a 0-1000 grid: x from
-      left (0) to right (1000), y from top (0) to bottom (1000). Look
-      closely at the frame and aim at the center of the element.
+      left (0) to right (1000), y from top (0) to bottom (1000). Always also
+      pass `target` with a clear description of the exact UI element and app
+      (e.g. "first chat row in WeChat", "WeChat search box", "Send button")
+      when calling click, type_at, or hover so the high-precision screen model
+      grounds the exact center of the element.
     - Your tools, the same building blocks a person uses:
       - click (left or right button; 1, 2 or 3 clicks: 2 opens or selects a
         word, 3 selects a whole line or message);
@@ -177,6 +182,77 @@ class ScreenStream:
         await asyncio.sleep(self._interval_s)
 
 
+Locator = Callable[[bytes, str], Awaitable[tuple[float, float] | None]]
+
+_LOCATE_PROMPT = (
+    'Locate the exact UI element described by the user on this screenshot.\n'
+    'Target: {target}\n'
+    'Return ONLY JSON: {{"found": true, "box_2d": [ymin, xmin, ymax, xmax]}} '
+    'with coordinates on a 0 to 1000 grid (0,0 is top-left; 1000,1000 is '
+    'bottom-right). If the element or app is not visible on screen, return '
+    '{{"found": false}}.'
+)
+
+
+def parse_located_box(text: str) -> tuple[bool, tuple[float, float] | None]:
+  """Parses JSON from `screen_model` into (found, (x, y) on 0-1000 grid)."""
+  cleaned = text.strip()
+  if cleaned.startswith('```'):
+    cleaned = re.sub(r'^```(?:json)?\s*|\s*```$', '', cleaned).strip()
+  data = json.loads(cleaned)
+  if not isinstance(data, dict) or not data.get('found'):
+    return False, None
+  box = data.get('box_2d')
+  if isinstance(box, list) and len(box) == 4:
+    ymin, xmin, ymax, xmax = (float(v) for v in box)
+    if 0 <= ymin <= ymax <= GRID and 0 <= xmin <= xmax <= GRID:
+      return True, ((xmin + xmax) / 2.0, (ymin + ymax) / 2.0)
+  if 'x' in data and 'y' in data:
+    x, y = float(data['x']), float(data['y'])
+    if 0 <= x <= GRID and 0 <= y <= GRID:
+      return True, (x, y)
+  return False, None
+
+
+def make_screen_locator(
+    api_key: str, model_getter: Callable[[], str]
+) -> Locator:
+  """Returns an async locator backed by the dedicated `screen_model`."""
+  client_holder: list[Any] = []
+
+  def _locate_sync(png: bytes, target: str) -> tuple[bool, tuple[float, float] | None]:
+    from google import genai  # pylint: disable=g-import-not-at-top
+    from google.genai import types  # pylint: disable=g-import-not-at-top
+
+    if not client_holder:
+      client_holder.append(genai.Client(api_key=api_key))
+    model = model_getter()
+    resp = client_holder[0].models.generate_content(
+        model=model,
+        contents=[
+            types.Part.from_bytes(data=png, mime_type='image/png'),
+            _LOCATE_PROMPT.format(target=target),
+        ],
+        config=types.GenerateContentConfig(
+            response_mime_type='application/json',
+            temperature=0.0,
+        ),
+    )
+    return parse_located_box(resp.text or '')
+
+  async def locate(png: bytes, target: str) -> tuple[float, float] | None:
+    started = time.monotonic()
+    found, point = await asyncio.to_thread(_locate_sync, png, target)
+    logging.info(
+        'Screen locator (%s) for %r in %.2fs: %s',
+        model_getter(), target, time.monotonic() - started,
+        f'{point[0]:.0f},{point[1]:.0f}' if found and point else 'not found',
+    )
+    return point if found else None
+
+  return locate
+
+
 class LiveActions:
   """Mouse, keyboard and script tools for the Live voice model."""
 
@@ -190,6 +266,7 @@ class LiveActions:
       on_progress: worker_common.ProgressFn = lambda caption: None,
       capture: Callable[[], Awaitable[bytes]] | None = None,
       platform: platforms.Platform | None = None,
+      locator: Locator | None = None,
   ):
     self._platform = platform or platforms.current()
     self._computer = computer
@@ -200,6 +277,7 @@ class LiveActions:
     self._on_progress = on_progress
     # Screenshot PNG, to tell the model whether an action changed anything.
     self._capture = capture
+    self._locator = locator
     self._screen_allowed = False
     # (key, screen_changed, time) of the last checked action.
     self._last: tuple[tuple[Any, ...], bool | None, float] | None = None
@@ -222,6 +300,26 @@ class LiveActions:
     px = round(min(max(float(x), 0.0), GRID) / GRID * (width - 1))
     py = round(min(max(float(y), 0.0), GRID) / GRID * (height - 1))
     return px, py
+
+  async def _resolve_point(
+      self, x: float, y: float, target: str
+  ) -> tuple[float, float] | None:
+    """Uses `screen_model` to ground `target`, or falls back to (x, y)."""
+    desc = target.strip() if target else ''
+    if not desc or self._locator is None or self._capture is None:
+      return float(x), float(y)
+    try:
+      png = await self._capture()
+      located = await self._locator(png, desc)
+    except Exception:  # pylint: disable=broad-exception-caught
+      logging.warning(
+          'Screen locator failed for %r; falling back to %.0f,%.0f',
+          desc, x, y, exc_info=True,
+      )
+      return float(x), float(y)
+    if located is None:
+      return None
+    return located
 
   async def _signature(self) -> bytes | None:
     if self._capture is None:
@@ -325,7 +423,7 @@ class LiveActions:
     return None
 
   async def click(self, x: float, y: float, clicks: int = 1,
-                  button: str = 'left') -> dict[str, Any]:
+                  button: str = 'left', target: str = '') -> dict[str, Any]:
     """Clicks a point of the latest frame.
 
     Args:
@@ -334,14 +432,24 @@ class LiveActions:
       clicks: 1 to click, 2 to double-click (open, select a word), 3 to
         select a whole line or message.
       button: "left", or "right" to open a context menu.
+      target: Short description of the exact UI element and app to click
+        (e.g. "first chat row in WeChat"), used for high-precision grounding.
     """
-    px, py = await self._to_screen(x, y)
+    point = await self._resolve_point(x, y, target)
+    if point is None:
+      return {'ok': False, 'error': (
+          f'Could not find {target!r} on screen. Make sure the app is open'
+          ' and visible (call switch_app first if needed).')}
+    gx, gy = point
+    px, py = await self._to_screen(gx, gy)
+    label = f' {target!r}' if target.strip() else ''
     return await self._act(
-        f'{"Right-c" if button == "right" else "C"}licking at {x:.0f},{y:.0f}',
+        f'{"Right-c" if button == "right" else "C"}licking{label} at'
+        f' {gx:.0f},{gy:.0f}',
         lambda: self._computer.click_at(px, py, clicks=clicks, button=button),
         key=('click', f'{button}x{clicks}', px, py))
 
-  async def hover(self, x: float, y: float) -> dict[str, Any]:
+  async def hover(self, x: float, y: float, target: str = '') -> dict[str, Any]:
     """Moves the mouse to a point of the latest frame without clicking.
 
     Reveals what only shows on hover: message actions, tooltips, submenus.
@@ -349,9 +457,15 @@ class LiveActions:
     Args:
       x: 0-1000 on the latest frame.
       y: 0-1000 on the latest frame.
+      target: Short description of the UI element to hover over.
     """
-    px, py = await self._to_screen(x, y)
-    return await self._act(f'Hovering at {x:.0f},{y:.0f}',
+    point = await self._resolve_point(x, y, target)
+    if point is None:
+      return {'ok': False, 'error': f'Could not find {target!r} on screen.'}
+    gx, gy = point
+    px, py = await self._to_screen(gx, gy)
+    label = f' {target!r}' if target.strip() else ''
+    return await self._act(f'Hovering{label} at {gx:.0f},{gy:.0f}',
                            lambda: self._computer.hover_at(px, py),
                            key=('hover', px, py))
 
@@ -372,7 +486,8 @@ class LiveActions:
         key=('drag', fx, fy, tx, ty))
 
   async def type_at(self, x: float, y: float, text: str,
-                    press_enter: bool = False) -> dict[str, Any]:
+                    press_enter: bool = False,
+                    target: str = '') -> dict[str, Any]:
     """Clicks a text field and types into it, in one step.
 
     Replaces what the field already contains.
@@ -383,10 +498,19 @@ class LiveActions:
       text: The exact text to type.
       press_enter: Press Return afterwards: to submit a search or confirm a
         recipient. Never to send a message unless the user asked to send.
+      target: Short description of the text field and app (e.g. "WeChat search
+        box"), used for high-precision grounding.
     """
-    px, py = await self._to_screen(x, y)
+    point = await self._resolve_point(x, y, target)
+    if point is None:
+      return {'ok': False, 'error': (
+          f'Could not find {target!r} on screen. Make sure the app is open'
+          ' and visible (call switch_app first if needed).')}
+    gx, gy = point
+    px, py = await self._to_screen(gx, gy)
+    label = f' {target!r}' if target.strip() else ''
     return await self._act(
-        f'Typing at {x:.0f},{y:.0f}',
+        f'Typing{label} at {gx:.0f},{gy:.0f}',
         lambda: self._computer.type_text_at(
             px, py, text, press_enter=press_enter, clear_before_typing=True),
         key=('type_at', text, f'enter={press_enter}', px, py))
