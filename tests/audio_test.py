@@ -85,6 +85,19 @@ class AudioDeviceTest(unittest.TestCase):
       )
       self.assertEqual(reloaded.get().input_device, 'Headset (Wireless Earphones)')
 
+  def test_voice_name_preference_persists(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      path = pathlib.Path(tmp) / 'settings.json'
+      store = preferences.PreferenceStore(
+          preferences.Preferences('turbo', 'v', 'w'), path=path
+      )
+      self.assertEqual(store.get().voice_name, preferences.DEFAULT_VOICE_NAME)
+      store.set('voice_name', 'Aoede')
+      reloaded = preferences.PreferenceStore(
+          preferences.Preferences('turbo', 'v', 'w'), path=path
+      )
+      self.assertEqual(reloaded.get().voice_name, 'Aoede')
+
 
 if __name__ == '__main__':
   unittest.main()

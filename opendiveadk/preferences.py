@@ -31,6 +31,10 @@ ACTION_SCRIPTS = 'scripts'  # Scripts, menus and UI controls only.
 ACTION_MODES = (ACTION_AUTO, ACTION_SCREEN, ACTION_SCRIPTS)
 DEFAULT_SCREEN_MODEL = 'gemini-flash-latest'
 DEFAULT_INPUT_DEVICE = 'default'
+DEFAULT_VOICE_NAME = 'Puck'
+VOICE_NAMES = (
+    'Puck', 'Aoede', 'Charon', 'Fenrir', 'Kore', 'Leda', 'Orus', 'Zephyr',
+)
 
 THINKING_FAST = 'fast'  # Minimal thinking: quickest steps (default).
 THINKING_BALANCED = 'balanced'  # Low thinking.
@@ -62,6 +66,7 @@ class Preferences:
     screen_model: Model for auto and screen modes (needs computer use).
     thinking: One of THINKING_LEVELS, for the worker models.
     input_device: Microphone name, or DEFAULT_INPUT_DEVICE for system default.
+    voice_name: Prebuilt Gemini Live voice name (e.g. 'Puck', 'Aoede').
   """
 
   approval_mode: str
@@ -72,6 +77,7 @@ class Preferences:
   screen_model: str = DEFAULT_SCREEN_MODEL
   thinking: str = THINKING_FAST
   input_device: str = DEFAULT_INPUT_DEVICE
+  voice_name: str = DEFAULT_VOICE_NAME
 
 
 class PreferenceStore:

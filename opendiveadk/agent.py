@@ -24,6 +24,8 @@ _VOICE_INSTRUCTION = textwrap.dedent("""\
 
     How to work:
     - Keep spoken replies short: one or two sentences. No lists or markdown.
+    - Keep a calm, steady, consistent speaking tone across turns, including
+      when switching languages.
     - Quick tools (time, open or quit an app, open a URL, running apps, find
       files, volume) are instant: use them directly.
 {routing}

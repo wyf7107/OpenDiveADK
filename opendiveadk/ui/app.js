@@ -166,6 +166,7 @@
   // ---------- Settings menu ----------
   const menu = document.getElementById('menu');
   const voiceSelect = document.getElementById('voice-model');
+  const voiceNameSelect = document.getElementById('voice-name');
   const screenSelect = document.getElementById('screen-model');
   const inputSelect = document.getElementById('input-device');
 
@@ -198,6 +199,9 @@
 
   function renderPreferences(prefs) {
     fillSelect(voiceSelect, prefs.voice_models, prefs.voice_model);
+    if (voiceNameSelect && prefs.voice_name !== undefined) {
+      fillSelect(voiceNameSelect, prefs.voice_names, prefs.voice_name);
+    }
     fillSelect(screenSelect, prefs.screen_models, prefs.screen_model);
     if (inputSelect && prefs.input_device !== undefined) {
       fillSelect(
@@ -301,6 +305,11 @@
   voiceSelect.addEventListener('change', () => {
     callPython('set_preference', 'voice_model', voiceSelect.value);
   });
+  if (voiceNameSelect) {
+    voiceNameSelect.addEventListener('change', () => {
+      callPython('set_preference', 'voice_name', voiceNameSelect.value);
+    });
+  }
   if (inputSelect) {
     inputSelect.addEventListener('change', () => {
       callPython('set_preference', 'input_device', inputSelect.value);
@@ -332,6 +341,8 @@
       screen_model: 'gemini-3.5-flash-lite',
       screen_models: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
       voice_models: ['gemini-4-live', 'gemini-3.8-live'],
+      voice_name: 'Puck',
+      voice_names: ['Puck', 'Aoede', 'Charon', 'Fenrir', 'Kore'],
       input_device: 'default',
       input_devices: ['default', 'Headset (Wireless Earphones)'],
     });

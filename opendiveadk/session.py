@@ -357,7 +357,7 @@ class VoiceSession:
         speech_config=types.SpeechConfig(
             voice_config=types.VoiceConfig(
                 prebuilt_voice_config=types.PrebuiltVoiceConfig(
-                    voice_name=self._settings.voice_name
+                    voice_name=self._store.get().voice_name
                 )
             )
         ),

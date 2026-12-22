@@ -31,7 +31,7 @@ _UI_DIR = pathlib.Path(__file__).resolve().parent / 'ui'
 # Just the bot circle; grows to _EXPANDED_SIZE while the settings menu or an
 # approval card is open (anchored at the bottom-right corner).
 _WINDOW_SIZE = (112, 112)
-_EXPANDED_SIZE = (260, 460)
+_EXPANDED_SIZE = (260, 520)
 # Below the macOS menu bar (about 25 points tall, more with a notch) and
 # clear of window title bars on Windows and Linux.
 _TOP_MARGIN = 40
@@ -50,6 +50,7 @@ class Controller:
             worker_model=settings.worker_model,
             screen_model=settings.computer_use_model,
             worker_engine=preferences.ENGINE_NATIVE,
+            voice_name=settings.voice_name,
         )
     )
     # Not in the menu any more: always Turbo, scripts plus mouse and
@@ -93,6 +94,10 @@ class Controller:
         ),
         'voice_models': models.with_current(
             self._model_choices.voice, prefs.voice_model
+        ),
+        'voice_name': prefs.voice_name,
+        'voice_names': models.with_current(
+            preferences.VOICE_NAMES, prefs.voice_name
         ),
         'input_device': prefs.input_device,
         'input_devices': input_devices,
@@ -155,8 +160,8 @@ class Controller:
   ) -> None:
     del prefs  # Read again in preferences_message.
     self.emit(self.preferences_message())
-    if key in ('voice_model', 'input_device'):
-      # The Live connection or mic stream is bound at session start; reconnect.
+    if key in ('voice_model', 'voice_name', 'input_device'):
+      # The Live connection, voice, or mic is bound at session start; reconnect.
       with self._lock:
         running = self._task is not None and not self._task.done()
         self._restart_after_stop = running
