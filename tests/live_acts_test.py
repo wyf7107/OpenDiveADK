@@ -310,7 +310,7 @@ class LiveActionsTest(unittest.IsolatedAsyncioTestCase):
         run_script_tool=self.run_script, capture=capture, locator=locator)
     # Voice model guessed off-target (412, 147), but locator grounds (500, 500).
     await actions.click(412, 147, target='first chat row in WeChat')
-    self.assertEqual(self.computer.calls, [('click', 720, 450, 1, 'left')])
+    self.assertEqual(self.computer.calls, [('click', 720, 450, 1)])
     self.assertEqual(seen, [(True, 'first chat row in WeChat')])
 
     # If the target is not visible on screen, do not blindly click Chrome.
