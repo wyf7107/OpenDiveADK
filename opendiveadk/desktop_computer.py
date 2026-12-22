@@ -47,6 +47,7 @@ class DesktopComputer(base_computer.BaseComputer):
     # followed by a settle delay, so the extra pause only slows things down.
     pyautogui.PAUSE = 0
     self._size: tuple[int, int] | None = None
+    self._logged_screen = False
 
   async def screen_size(self) -> tuple[int, int]:
     if self._size is None:
@@ -201,9 +202,17 @@ class DesktopComputer(base_computer.BaseComputer):
 
   async def _screenshot(self) -> bytes:
     width, height = await self.screen_size()
-    return await asyncio.to_thread(
-        _capture_png, self._platform, width, height, self._guard.rect_tuple()
+    data, capture_size = await asyncio.to_thread(
+        _capture_png_with_size, self._platform, width, height,
+        self._guard.rect_tuple()
     )
+    if not self._logged_screen:
+      self._logged_screen = True
+      logging.info(
+          'Screen geometry: pyautogui=%dx%d, capture=%dx%d',
+          width, height, capture_size[0], capture_size[1],
+      )
+    return data
 
 
 def _paste_with_clipboard(platform: platforms.Platform, text: str) -> None:
@@ -219,20 +228,16 @@ def _paste_with_clipboard(platform: platforms.Platform, text: str) -> None:
     platform.clipboard_write(previous[1])
 
 
-def _capture_png(
+def _capture_png_with_size(
     platform: platforms.Platform,
     width: int,
     height: int,
     hide_rect: tuple[float, float, float, float] | None = None,
-) -> bytes:
-  """Captures the main display as a compact PNG (see screenshots.py).
-
-  The assistant's own window is left out of the capture, so what is under
-  it stays readable; if that fails, its area (`hide_rect`, in points) is
-  painted gray instead.
-  """
+) -> tuple[bytes, tuple[int, int]]:
+  """Captures the main display as a compact PNG and returns (png, raw_size)."""
   started = time.monotonic()
   image, excluded = platform.grab_screen()
+  capture_size = image.size
   if not excluded:
     image = screenshots.mask_region(image, hide_rect, (width, height))
   data = screenshots.shrink_png(image)
@@ -241,4 +246,14 @@ def _capture_png(
       'Screenshot: %d KB in %.2f s', len(data) // 1024,
       time.monotonic() - started,
   )
+  return data, capture_size
+
+
+def _capture_png(
+    platform: platforms.Platform,
+    width: int,
+    height: int,
+    hide_rect: tuple[float, float, float, float] | None = None,
+) -> bytes:
+  data, _ = _capture_png_with_size(platform, width, height, hide_rect)
   return data
