@@ -13,7 +13,7 @@ from PyInstaller.utils.hooks import copy_metadata
 
 ROOT = pathlib.Path(SPECPATH).resolve().parent  # noqa: F821 (PyInstaller)
 APP_NAME = 'OpenDiveADK'
-VERSION = '0.1.6'
+VERSION = '0.1.7'
 
 hiddenimports = [
     *collect_submodules('opendiveadk'),

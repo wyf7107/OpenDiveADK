@@ -240,6 +240,9 @@ class Controller:
       logging.info('Voice session ended')
     with self._lock:
       restart, self._restart_after_stop = self._restart_after_stop, False
+      if self._session is not None and self._session.restart_requested:
+        logging.info('Reconnecting the voice session with new settings')
+        restart = True
     if restart:
       self.start_session()
 

@@ -43,8 +43,10 @@ function Find-AppProcess([string]$n) {
   foreach ($p in $windows) {
     if ($p.ProcessName -ieq $n -or $p.ProcessName -ieq $short) { return $p }
   }
-  foreach ($p in $windows) { if ((Get-AppLabel $p) -ieq $n) { return $p } }
-  foreach ($p in $windows) { if (Test-Contains (Get-AppLabel $p) $n) { return $p } }
+  # Reading a process's description is slow: read each one once.
+  $labeled = @($windows | ForEach-Object { [pscustomobject]@{ P = $_; L = (Get-AppLabel $_) } })
+  foreach ($x in $labeled) { if ($x.L -ieq $n) { return $x.P } }
+  foreach ($x in $labeled) { if (Test-Contains $x.L $n) { return $x.P } }
   # Match window title last, skipping browsers so a tab mentioning another app
   # (e.g. "WeChat" in Chrome) never hijacks switching to that app.
   foreach ($p in $windows) {

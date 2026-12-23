@@ -18,6 +18,7 @@ from opendiveadk import confirmation
 from opendiveadk import quick_tools
 from opendiveadk import preferences
 from opendiveadk import state
+from opendiveadk import worker_common
 
 _USER_ID = 'local_user'
 _LEVEL_INTERVAL_S = 0.08
@@ -38,6 +39,14 @@ def live_acts_instruction(name: str = 'INSTRUCTION') -> str:
   from opendiveadk import live_acts  # pylint: disable=g-import-not-at-top
 
   return getattr(live_acts, name)
+
+
+def _looks_like_bad_setting(error: BaseException) -> bool:
+  """A connection refused for its settings (not for the key or network)."""
+  text = str(error).lower()
+  if 'api key' in text or 'permission' in text or 'quota' in text:
+    return False
+  return 'invalid_argument' in text or '1007' in text or 'invalid' in text
 
 
 class VoiceSession:
@@ -72,6 +81,10 @@ class VoiceSession:
     self._stop_requested: asyncio.Event | None = None
     self._last_mic_level_time = 0.0
     self._turn_audio_bytes = 0
+    self._heard_at: float | None = None
+    # Set when the session should reconnect at once (see app.py).
+    self.restart_requested = False
+    self._model_answered = False
     self._workers: dict[str, object] = {}
     self._shared_tools = None
     self._current_task: str | None = None
@@ -265,11 +278,18 @@ class VoiceSession:
     stream: asyncio.Task[None] | None = None
     screen_task: asyncio.Task[None] | None = None
     error: str | None = None
+    voice_model = self._store.get().voice_model
+    # Less reasoning before each reply or action: the purple "thinking"
+    # wait. The cheapest level this model accepts, learned once per model.
+    thinking = worker_common.thinking_settings(
+        preferences.THINKING_FAST, voice_model)
+    logging.info('Voice model %s, thinking %s', voice_model,
+                 thinking or 'default')
     try:
       live = self._build_live_acts()
       runner = InMemoryRunner(
           agent=agent.build_voice_agent(
-              self._store.get().voice_model,
+              voice_model,
               quick_tools.QuickTools(),
               self._run_task,
               self._stop_task,
@@ -278,6 +298,7 @@ class VoiceSession:
               extra_instruction=(
                   live_acts_instruction() if live else ''),
               routing=live_acts_instruction('ROUTING') if live else '',
+              thinking=thinking,
           ),
           app_name=agent.APP_NAME,
       )
@@ -310,8 +331,18 @@ class VoiceSession:
     except asyncio.CancelledError:
       logging.info('Voice session cancelled')
     except Exception as e:  # pylint: disable=broad-exception-caught
-      logging.exception('Live session failed')
-      error = f'{type(e).__name__}: {e}'
+      if thinking is not None and (
+          worker_common.is_thinking_rejection(e)
+          or (not self._model_answered and _looks_like_bad_setting(e))):
+        # The model refused the thinking setting (or the connection failed
+        # before any answer, which is how some Live models refuse it).
+        # Remember it and reconnect with the next setting (see app.py).
+        logging.warning('Voice model failed with thinking %s: %s', thinking, e)
+        worker_common.reject_thinking(voice_model, thinking)
+        self.restart_requested = True
+      else:
+        logging.exception('Live session failed')
+        error = f'{type(e).__name__}: {e}'
     finally:
       monitor.cancel()
       if screen_task is not None:
@@ -343,6 +374,7 @@ class VoiceSession:
     ):
       if self._stop_requested is not None and self._stop_requested.is_set():
         break  # Drop late events so the bot stays asleep after Stop.
+      self._model_answered = True
       if event.interrupted:
         self._speaker.clear()
       self._log_voice(event)
@@ -393,10 +425,26 @@ class VoiceSession:
       })
 
   def _log_voice(self, event) -> None:
-    """Logs what was heard and said, and audio arriving from the model."""
+    """Logs what was heard and said, and audio arriving from the model.
+
+    Also logs how long the voice model took from the end of the user's
+    words to its first tool call or audio: the purple "thinking" time.
+    """
     if not event.partial:
       if event.input_transcription and event.input_transcription.text:
         logging.info('User said: %s', event.input_transcription.text.strip())
+        self._heard_at = time.monotonic()
+    if self._heard_at is not None and event.content and event.content.parts:
+      for part in event.content.parts:
+        call = part.function_call
+        audio_out = (part.inline_data and (part.inline_data.mime_type or '')
+                     .startswith('audio/'))
+        if call is not None or audio_out:
+          logging.info('Voice model responded in %.1f s (%s)',
+                       time.monotonic() - self._heard_at,
+                       f'tool {call.name}' if call is not None else 'speech')
+          self._heard_at = None
+          break
       if event.output_transcription and event.output_transcription.text:
         logging.info('Assistant said: %s',
                      event.output_transcription.text.strip())

@@ -139,8 +139,13 @@ def build_voice_agent(
     extra_tools: tuple[Callable[..., Any], ...] = (),
     extra_instruction: str = '',
     routing: str = '',
+    thinking: dict[str, Any] | None = None,
 ) -> Agent:
-  """Returns the root Live agent the voice session runs."""
+  """Returns the root Live agent the voice session runs.
+
+  `thinking` (e.g. {'thinking_level': 'MINIMAL'}) limits how long the voice
+  model reasons before it answers or acts; None keeps the model's default.
+  """
 
   async def do_task(request: str) -> dict[str, Any]:
     """Has the Mac worker carry out a task and returns its result.
@@ -191,4 +196,8 @@ def build_voice_agent(
           '{routing}', routing or DEFAULT_ROUTING) + extra_instruction),
       tools=[*tools.all_tools(), task_tool, stop_task, answer_approval,
              *extra_tools],
+      generate_content_config=(
+          types.GenerateContentConfig(
+              thinking_config=types.ThinkingConfig(**thinking))
+          if thinking else None),
   )

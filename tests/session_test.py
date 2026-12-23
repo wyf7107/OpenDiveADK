@@ -132,6 +132,24 @@ class SessionTaskTest(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(worker.mode, 'auto')
     self.assertEqual(note, '')
 
+  def test_voice_agent_thinking_setting(self):
+    fast = agent.build_voice_agent(
+        'gemini-3.8-live', quick_tools.QuickTools(), lambda r: None,
+        thinking={'thinking_level': 'MINIMAL'})
+    self.assertIn('MINIMAL',
+                  str(fast.generate_content_config.thinking_config
+                      .thinking_level))
+    default = agent.build_voice_agent(
+        'gemini-3.8-live', quick_tools.QuickTools(), lambda r: None)
+    self.assertIsNone(getattr(default.generate_content_config,
+                              'thinking_config', None))
+
+  def test_bad_setting_detection(self):
+    self.assertTrue(session._looks_like_bad_setting(  # pylint: disable=protected-access
+        RuntimeError('1007 None. Request contains an invalid argument.')))
+    self.assertFalse(session._looks_like_bad_setting(  # pylint: disable=protected-access
+        RuntimeError('1007 None. API key not valid.')))
+
   def test_live_acts_gives_the_voice_model_eyes_and_hands(self):
     from unittest import mock  # pylint: disable=g-import-not-at-top
 

@@ -221,6 +221,8 @@ LOCATOR_TIMEOUT_S = 6.0
 # smaller than the screen (5K and ultrawide screens): on ordinary screens
 # its own points are accurate and the extra model call only costs time.
 LOCATOR_MIN_DOWNSCALE = 2.0
+# Shortest request deadline the Gemini API accepts.
+_LOCATOR_HTTP_TIMEOUT_MS = 10_000
 
 
 def _image_mime(data: bytes) -> str:
@@ -254,8 +256,9 @@ def make_screen_locator(
                              if thinking is not None else None),
             automatic_function_calling=types.AutomaticFunctionCallingConfig(
                 disable=True),
-            http_options=types.HttpOptions(
-                timeout=int(LOCATOR_TIMEOUT_S * 1000)),
+            # The API refuses deadlines under 10 s; the caller stops waiting
+            # after LOCATOR_TIMEOUT_S anyway.
+            http_options=types.HttpOptions(timeout=_LOCATOR_HTTP_TIMEOUT_MS),
         ),
     )
 
