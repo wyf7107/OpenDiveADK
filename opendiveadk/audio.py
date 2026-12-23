@@ -77,12 +77,23 @@ def _hostapi_rank(hostapi_name: str, is_default_hostapi: bool) -> int:
 
 def _input_device_entries(sounddevice: Any) -> list[tuple[int, str, str, int]]:
   """Returns [(index, name, hostapi_name, rank)] for all input devices."""
+  return _device_entries(sounddevice, 'max_input_channels')
+
+
+def _output_device_entries(sounddevice: Any) -> list[tuple[int, str, str, int]]:
+  """Returns [(index, name, hostapi_name, rank)] for all output devices."""
+  return _device_entries(sounddevice, 'max_output_channels')
+
+
+def _device_entries(
+    sounddevice: Any, channels_key: str
+) -> list[tuple[int, str, str, int]]:
   devices = sounddevice.query_devices()
   hostapis = sounddevice.query_hostapis()
   default_hostapi = getattr(sounddevice.default, 'hostapi', None)
   entries: list[tuple[int, str, str, int]] = []
   for idx, dev in enumerate(devices):
-    if dev.get('max_input_channels', 0) <= 0:
+    if dev.get(channels_key, 0) <= 0:
       continue
     name = str(dev.get('name', '')).strip()
     if not name:
@@ -100,12 +111,22 @@ def _input_device_entries(sounddevice: Any) -> list[tuple[int, str, str, int]]:
 
 def list_input_devices() -> list[str]:
   """Returns ['default', <unique input device names...>] for the settings UI."""
+  return _list_devices(_input_device_entries)
+
+
+def list_output_devices() -> list[str]:
+  """Returns ['default', <unique output device names...>] for the settings UI."""
+  return _list_devices(_output_device_entries)
+
+
+def _list_devices(entries_of: Callable[[Any], list[tuple[int, str, str, int]]]
+                  ) -> list[str]:
   try:
     import sounddevice  # pylint: disable=g-import-not-at-top
 
-    entries = _input_device_entries(sounddevice)
+    entries = entries_of(sounddevice)
   except Exception:  # pylint: disable=broad-exception-caught
-    logging.debug('Could not enumerate input devices', exc_info=True)
+    logging.debug('Could not enumerate audio devices', exc_info=True)
     return [DEFAULT_DEVICE]
   best_rank: dict[str, int] = {}
   ordered: list[str] = []
@@ -122,15 +143,30 @@ def resolve_input_device(
     device_name: str, sounddevice: Any
 ) -> tuple[int | None, str]:
   """Resolves a saved device name to (PortAudio index or None, description)."""
+  return _resolve_device(device_name, _input_device_entries(sounddevice)
+                         if device_name and device_name != DEFAULT_DEVICE
+                         else [], 'microphone')
+
+
+def resolve_output_device(
+    device_name: str, sounddevice: Any
+) -> tuple[int | None, str]:
+  """Resolves a saved speaker name to (PortAudio index or None, description)."""
+  return _resolve_device(device_name, _output_device_entries(sounddevice)
+                         if device_name and device_name != DEFAULT_DEVICE
+                         else [], 'speaker')
+
+
+def _resolve_device(
+    device_name: str, all_entries: list[tuple[int, str, str, int]], kind: str
+) -> tuple[int | None, str]:
   if not device_name or device_name == DEFAULT_DEVICE:
     return None, DEFAULT_DEVICE
-  entries = [
-      e for e in _input_device_entries(sounddevice) if e[1] == device_name
-  ]
+  entries = [e for e in all_entries if e[1] == device_name]
   if not entries:
     logging.warning(
-        'Saved microphone %r not found; falling back to system default',
-        device_name,
+        'Saved %s %r not found; falling back to system default',
+        kind, device_name,
     )
     return None, DEFAULT_DEVICE
   entries.sort(key=lambda e: e[3])
@@ -243,29 +279,53 @@ class Microphone:
 class Speaker:
   """Plays PCM chunks as they arrive; `clear()` stops speech immediately."""
 
-  def __init__(self):
+  def __init__(self, device: str = DEFAULT_DEVICE):
+    self._device = device
     self._buffer = bytearray()
     self._lock = threading.Lock()
     self._last_audio_time = 0.0
     self._level = 0.0
     self._stream: Any = None
+    # Rate the device plays at; model audio (24 kHz) is resampled to it.
+    self._play_rate = OUTPUT_RATE
 
   def start(self) -> None:
     import sounddevice  # pylint: disable=g-import-not-at-top
 
-    self._stream = sounddevice.RawOutputStream(
-        samplerate=OUTPUT_RATE,
-        channels=1,
-        dtype='int16',
-        blocksize=OUTPUT_RATE * _BLOCK_MS // 1000,
-        callback=self._callback,
-    )
-    self._stream.start()
+    device_idx, label = resolve_output_device(self._device, sounddevice)
     try:
-      info = sounddevice.query_devices(None, 'output')
-      logging.info('Speaker opened: %s (rate=%d Hz)', info.get('name', 'default'), OUTPUT_RATE)
+      info = sounddevice.query_devices(device_idx, 'output')
     except Exception:  # pylint: disable=broad-exception-caught
-      pass
+      info = {}
+    native_rate = int(round(info.get('default_samplerate') or OUTPUT_RATE))
+    rates_to_try = [OUTPUT_RATE]
+    if native_rate and native_rate != OUTPUT_RATE:
+      # Some devices (e.g. Windows WASAPI in shared mode) only take their
+      # own rate.
+      rates_to_try.append(native_rate)
+    last_error: Exception | None = None
+    for rate in rates_to_try:
+      try:
+        self._stream = sounddevice.RawOutputStream(
+            device=device_idx,
+            samplerate=rate,
+            channels=1,
+            dtype='int16',
+            blocksize=rate * _BLOCK_MS // 1000,
+            callback=self._callback,
+        )
+        self._stream.start()
+        self._play_rate = rate
+        logging.info('Speaker opened: %s (requested=%s, rate=%d Hz)',
+                     info.get('name', label), self._device, rate)
+        return
+      except Exception as e:  # pylint: disable=broad-exception-caught
+        last_error = e
+        logging.warning('Could not open speaker %r at %d Hz: %s',
+                        info.get('name', label), rate, e)
+        self._stream = None
+    if last_error is not None:
+      raise last_error
 
   def stop(self) -> None:
     if self._stream is not None:
@@ -275,6 +335,8 @@ class Speaker:
     self.clear()
 
   def write(self, pcm: bytes) -> None:
+    if self._play_rate != OUTPUT_RATE:
+      pcm = resample_pcm16(pcm, OUTPUT_RATE, self._play_rate)
     with self._lock:
       self._buffer.extend(pcm)
 

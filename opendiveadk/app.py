@@ -31,7 +31,7 @@ _UI_DIR = pathlib.Path(__file__).resolve().parent / 'ui'
 # Just the bot circle; grows to _EXPANDED_SIZE while the settings menu or an
 # approval card is open (anchored at the bottom-right corner).
 _WINDOW_SIZE = (112, 112)
-_EXPANDED_SIZE = (260, 520)
+_EXPANDED_SIZE = (260, 600)
 # Below the macOS menu bar (about 25 points tall, more with a notch) and
 # clear of window title bars on Windows and Linux.
 _TOP_MARGIN = 40
@@ -85,6 +85,9 @@ class Controller:
     input_devices = audio.list_input_devices()
     if prefs.input_device not in input_devices:
       input_devices = [*input_devices, prefs.input_device]
+    output_devices = audio.list_output_devices()
+    if prefs.output_device not in output_devices:
+      output_devices = [*output_devices, prefs.output_device]
     return {
         'type': 'preferences',
         'voice_model': prefs.voice_model,
@@ -101,6 +104,8 @@ class Controller:
         ),
         'input_device': prefs.input_device,
         'input_devices': input_devices,
+        'output_device': prefs.output_device,
+        'output_devices': output_devices,
         'has_api_key': bool(os.environ.get('GOOGLE_API_KEY')),
         'api_key_source': api_key.current_source(),
     }
@@ -166,8 +171,9 @@ class Controller:
   ) -> None:
     del prefs  # Read again in preferences_message.
     self.emit(self.preferences_message())
-    if key in ('voice_model', 'voice_name', 'input_device'):
-      # The Live connection, voice, or mic is bound at session start; reconnect.
+    if key in ('voice_model', 'voice_name', 'input_device', 'output_device'):
+      # The Live connection, voice, mic and speaker are bound at session
+      # start; reconnect.
       with self._lock:
         running = self._task is not None and not self._task.done()
         self._restart_after_stop = running

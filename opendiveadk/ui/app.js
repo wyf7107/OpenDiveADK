@@ -169,6 +169,7 @@
   const voiceNameSelect = document.getElementById('voice-name');
   const screenSelect = document.getElementById('screen-model');
   const inputSelect = document.getElementById('input-device');
+  const outputSelect = document.getElementById('output-device');
 
   function fillSelect(select, options, current, labelFor) {
     select.replaceChildren();
@@ -208,6 +209,14 @@
           inputSelect,
           prefs.input_devices,
           prefs.input_device,
+          (name) => (name === 'default' ? 'System default' : name),
+      );
+    }
+    if (outputSelect && prefs.output_device !== undefined) {
+      fillSelect(
+          outputSelect,
+          prefs.output_devices,
+          prefs.output_device,
           (name) => (name === 'default' ? 'System default' : name),
       );
     }
@@ -315,6 +324,11 @@
       callPython('set_preference', 'input_device', inputSelect.value);
     });
   }
+  if (outputSelect) {
+    outputSelect.addEventListener('change', () => {
+      callPython('set_preference', 'output_device', outputSelect.value);
+    });
+  }
   document.getElementById('api-key-save').addEventListener('click', saveKey);
   keyInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); saveKey(); }
@@ -345,6 +359,8 @@
       voice_names: ['Puck', 'Aoede', 'Charon', 'Fenrir', 'Kore'],
       input_device: 'default',
       input_devices: ['default', 'Headset (Wireless Earphones)'],
+      output_device: 'default',
+      output_devices: ['default', 'Speakers (Razer Leviathan V2)'],
     });
   }
   if (params.get('menu')) toggleMenu(true);

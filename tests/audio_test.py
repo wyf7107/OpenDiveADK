@@ -64,6 +64,73 @@ class AudioDeviceTest(unittest.TestCase):
       names = audio.list_input_devices()
     self.assertEqual(names, ['default', 'Built-in Mic', 'AirPods Hands-Free'])
 
+  def test_output_devices_listed_and_resolved(self):
+    sd = _fake_sounddevice(
+        devices=[
+            {'name': 'Mic', 'max_input_channels': 1, 'max_output_channels': 0,
+             'hostapi': 0},
+            {'name': 'Speakers (Razer)', 'max_output_channels': 2,
+             'hostapi': 0},
+            {'name': 'Speakers (Razer)', 'max_output_channels': 2,
+             'hostapi': 1},
+        ],
+        hostapis=[{'name': 'MME'}, {'name': 'Windows WASAPI'}],
+    )
+    with mock.patch.dict('sys.modules', {'sounddevice': sd}):
+      self.assertEqual(audio.list_output_devices(),
+                       ['default', 'Speakers (Razer)'])
+    self.assertEqual(audio.resolve_output_device('Speakers (Razer)', sd),
+                     (2, 'Speakers (Razer) (Windows WASAPI)'))
+    self.assertEqual(audio.resolve_output_device('Gone', sd),
+                     (None, audio.DEFAULT_DEVICE))
+    self.assertEqual(audio.resolve_output_device('default', sd),
+                     (None, audio.DEFAULT_DEVICE))
+
+  def test_speaker_opens_chosen_device_at_its_own_rate(self):
+    opened = []
+
+    class _Stream:
+
+      def __init__(self, device, samplerate, **kwargs):
+        if samplerate != 48000:
+          raise RuntimeError('Invalid sample rate')
+        opened.append((device, samplerate))
+
+      def start(self):
+        pass
+
+    sd = _fake_sounddevice(
+        devices=[{'name': 'Speakers (Razer)', 'max_output_channels': 2,
+                  'hostapi': 0, 'default_samplerate': 48000.0}],
+        hostapis=[{'name': 'Windows WASAPI'}],
+    )
+    sd.query_devices = lambda *args: (
+        sd_devices[args[0]] if args and args[0] is not None else sd_devices)
+    sd_devices = [{'name': 'Speakers (Razer)', 'max_output_channels': 2,
+                   'hostapi': 0, 'default_samplerate': 48000.0}]
+    sd.RawOutputStream = _Stream
+    with mock.patch.dict('sys.modules', {'sounddevice': sd}):
+      speaker = audio.Speaker(device='Speakers (Razer)')
+      speaker.start()
+    self.assertEqual(opened, [(0, 48000)])
+    # 24 kHz model audio is doubled to the device's 48 kHz.
+    speaker.write(array.array('h', [0, 100, 200, 300]).tobytes())
+    self.assertEqual(len(speaker._buffer), 16)  # pylint: disable=protected-access
+
+  def test_output_device_preference_persists(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      path = pathlib.Path(tmp) / 'settings.json'
+      store = preferences.PreferenceStore(
+          preferences.Preferences(approval_mode='turbo', voice_model='v',
+                                  worker_model='w'), path)
+      self.assertEqual(store.get().output_device,
+                       preferences.DEFAULT_OUTPUT_DEVICE)
+      store.set('output_device', 'Speakers (Razer)')
+      reloaded = preferences.PreferenceStore(
+          preferences.Preferences(approval_mode='turbo', voice_model='v',
+                                  worker_model='w'), path)
+      self.assertEqual(reloaded.get().output_device, 'Speakers (Razer)')
+
   def test_resample_pcm16_48k_to_16k(self):
     samples = array.array('h', [i * 100 for i in range(48)])
     resampled = audio.resample_pcm16(samples.tobytes(), 48000, 16000)

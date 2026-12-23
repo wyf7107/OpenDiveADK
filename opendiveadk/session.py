@@ -271,7 +271,7 @@ class VoiceSession:
     loop = asyncio.get_running_loop()
     self._stop_requested = asyncio.Event()
     self._queue = LiveRequestQueue()
-    self._speaker = audio.Speaker()
+    self._speaker = audio.Speaker(device=self._store.get().output_device)
     microphone = audio.Microphone(
         loop, self._on_mic_chunk, device=self._store.get().input_device
     )

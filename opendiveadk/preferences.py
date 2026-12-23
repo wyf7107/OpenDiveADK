@@ -31,6 +31,7 @@ ACTION_SCRIPTS = 'scripts'  # Scripts, menus and UI controls only.
 ACTION_MODES = (ACTION_AUTO, ACTION_SCREEN, ACTION_SCRIPTS)
 DEFAULT_SCREEN_MODEL = 'gemini-flash-latest'
 DEFAULT_INPUT_DEVICE = 'default'
+DEFAULT_OUTPUT_DEVICE = 'default'
 DEFAULT_VOICE_NAME = 'Puck'
 VOICE_NAMES = (
     'Puck', 'Aoede', 'Charon', 'Fenrir', 'Kore', 'Leda', 'Orus', 'Zephyr',
@@ -66,6 +67,7 @@ class Preferences:
     screen_model: Model for auto and screen modes (needs computer use).
     thinking: One of THINKING_LEVELS, for the worker models.
     input_device: Microphone name, or DEFAULT_INPUT_DEVICE for system default.
+    output_device: Speaker name, or DEFAULT_OUTPUT_DEVICE for system default.
     voice_name: Prebuilt Gemini Live voice name (e.g. 'Puck', 'Aoede').
     locator_model: Fast vision model that pinpoints click targets; picked
       automatically (the newest Flash-Lite this key can use). Empty means
@@ -80,6 +82,7 @@ class Preferences:
   screen_model: str = DEFAULT_SCREEN_MODEL
   thinking: str = THINKING_FAST
   input_device: str = DEFAULT_INPUT_DEVICE
+  output_device: str = DEFAULT_OUTPUT_DEVICE
   voice_name: str = DEFAULT_VOICE_NAME
   locator_model: str = ''
 
