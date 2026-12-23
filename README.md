@@ -35,7 +35,7 @@ Download the file for your computer from the
 | Windows 10 or 11 (64-bit) | `OpenDiveADK-<version>-windows-x86_64.zip` |
 | Linux (64-bit, X11) | `OpenDiveADK-<version>-linux-x86_64.tar.gz` |
 
-`SHA256SUMS.txt` in the release lets you check the download.
+Each file has a matching `.sha256` file in the release to check the download.
 
 ### macOS
 

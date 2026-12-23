@@ -2,6 +2,11 @@ name: Release
 
 # Push a tag like v0.1.0 to build macOS, Windows and Linux apps and publish
 # them as one GitHub Release. "Run workflow" builds without publishing.
+#
+# The release is created first and every build attaches its own file as
+# soon as it is done, so one slow build (GitHub's Apple silicon runners are
+# often full) never holds back the others. Re-running a failed build later
+# ("Re-run failed jobs") adds its file to the same release.
 on:
   push:
     tags: ['v*']
@@ -11,8 +16,25 @@ permissions:
   contents: write
 
 jobs:
+  release:
+    name: Create release
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Create the release (once)
+        run: |
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$TAG" -R "$GITHUB_REPOSITORY" \
+                 --title "$TAG" --generate-notes --verify-tag
+
   build:
     name: Build ${{ matrix.name }}
+    needs: release
+    # Also runs for "Run workflow" (no tag), when the release job is skipped.
+    if: ${{ !cancelled() && needs.release.result != 'failure' }}
     strategy:
       fail-fast: false
       matrix:
@@ -78,31 +100,31 @@ jobs:
         run: |
           tar -C dist -czf "dist/OpenDiveADK-${VERSION}-${{ matrix.name }}.tar.gz" OpenDiveADK
 
+      - name: Checksum
+        shell: bash
+        run: |
+          cd dist
+          for f in OpenDiveADK-*.zip OpenDiveADK-*.tar.gz; do
+            [ -f "$f" ] || continue
+            python -c "import hashlib,sys; d=open(sys.argv[1],'rb').read(); print(hashlib.sha256(d).hexdigest() + '  ' + sys.argv[1])" "$f" > "$f.sha256"
+          done
+
       - uses: actions/upload-artifact@v4
         with:
           name: OpenDiveADK-${{ matrix.name }}
           path: |
             dist/OpenDiveADK-*.zip
             dist/OpenDiveADK-*.tar.gz
+            dist/OpenDiveADK-*.sha256
           if-no-files-found: error
 
-  release:
-    name: Publish release
-    needs: build
-    if: github.ref_type == 'tag'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          merge-multiple: true
-
-      - name: Checksums
+      - name: Attach to the release
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cd artifacts
-          sha256sum OpenDiveADK-* > SHA256SUMS.txt
-
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: artifacts/*
-          generate_release_notes: true
+          shopt -s nullglob
+          files=(dist/OpenDiveADK-*.zip dist/OpenDiveADK-*.tar.gz dist/OpenDiveADK-*.sha256)
+          gh release upload "${{ github.ref_name }}" -R "$GITHUB_REPOSITORY" \
+            "${files[@]}" --clobber
