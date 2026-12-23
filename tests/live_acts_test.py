@@ -292,6 +292,7 @@ class LiveActionsTest(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(live_acts.parse_located_box('{"found": false}'),
                      (False, None))
 
+  @mock.patch('opendiveadk.live_acts.LOCATOR_MIN_DOWNSCALE', 0.0)
   async def test_screen_locator_grounds_target_and_blocks_missing(self):
     self.store.set('approval_mode', preferences.APPROVAL_TURBO)
     seen = []
@@ -318,6 +319,104 @@ class LiveActionsTest(unittest.IsolatedAsyncioTestCase):
     self.assertFalse(missing['ok'])
     self.assertIn('Could not find', missing['error'])
     self.assertEqual(len(self.computer.calls), 1)
+
+
+  def _actions_with_locator(self, locator, computer=None):
+    async def capture():
+      return _png('white')
+
+    self.store.set('approval_mode', preferences.APPROVAL_TURBO)
+    return live_acts.LiveActions(
+        computer=computer or self.computer, store=self.store,
+        confirmer=_Confirmer(True), run_script_tool=self.run_script,
+        capture=capture, locator=locator)
+
+  async def test_locator_skipped_on_ordinary_screens(self):
+    calls = []
+
+    async def locator(image, target):
+      calls.append(target)
+      return (900.0, 900.0)
+
+    actions = self._actions_with_locator(locator)  # 1441 px wide screen.
+    await actions.click(500, 500, target='Send button')
+    self.assertEqual(calls, [])
+    self.assertEqual(self.computer.calls, [('click', 720, 450, 1)])
+
+  async def test_locator_used_on_wide_screens_and_not_for_typing(self):
+    calls = []
+
+    class _Wide(_Computer):
+
+      async def screen_size(self):
+        return (5121, 2161)
+
+    async def locator(image, target):
+      calls.append(target)
+      return (100.0, 100.0)
+
+    wide = _Wide()
+    actions = self._actions_with_locator(locator, wide)
+    await actions.click(500, 500, target='second chat row')
+    await actions.type_at(500, 900, 'hi', target='chat input box')
+    self.assertEqual(calls, ['second chat row'])
+    self.assertEqual(wide.calls[0], ('click', 512, 216, 1))
+    self.assertEqual(wide.calls[1], ('type_at', 2560, 1944, 'hi', False))
+
+  @mock.patch('opendiveadk.live_acts.LOCATOR_MIN_DOWNSCALE', 0.0)
+  @mock.patch('opendiveadk.live_acts.LOCATOR_TIMEOUT_S', 0.05)
+  async def test_slow_locator_falls_back_to_the_voice_models_point(self):
+    async def locator(image, target):
+      await asyncio.sleep(5)
+      return (100.0, 100.0)
+
+    actions = self._actions_with_locator(locator)
+    result = await actions.click(500, 500, target='Send button')
+    self.assertTrue(result.get('ok', True))
+    self.assertEqual(self.computer.calls, [('click', 720, 450, 1)])
+
+  def test_locator_uses_minimal_thinking_and_learns_rejections(self):
+    from opendiveadk import worker_common  # pylint: disable=g-import-not-at-top
+
+    worker_common.forget_rejections()
+    seen = []
+
+    class _Models:
+
+      def generate_content(self, model, contents, config):
+        level = (config.thinking_config.thinking_level
+                 if config.thinking_config else None)
+        seen.append((str(level), config.automatic_function_calling.disable,
+                     contents[0].inline_data.mime_type))
+        if 'MINIMAL' in str(level):
+          raise ValueError('400 INVALID_ARGUMENT. Thinking level MINIMAL is'
+                           ' not supported for this model.')
+        return mock.Mock(text='{"found": true, "box_2d": [0, 0, 100, 200]}')
+
+    fake_client = mock.Mock(models=_Models())
+    with tempfile.TemporaryDirectory() as home, \
+        mock.patch.object(preferences, 'APP_DIR', pathlib.Path(home)), \
+        mock.patch('google.genai.Client', return_value=fake_client):
+      locate = live_acts.make_screen_locator('KEY', lambda: 'gemini-9-flash')
+      jpeg = b'\xff\xd8' + b'0' * 10
+      point = asyncio.run(locate(jpeg, 'Send button'))
+      self.assertEqual(point, (100.0, 50.0))
+      asyncio.run(locate(jpeg, 'Send button'))
+    worker_common.forget_rejections()
+    self.assertIn('MINIMAL', seen[0][0])
+    self.assertIn('LOW', seen[1][0])
+    self.assertIn('LOW', seen[2][0])  # The rejection is remembered.
+    self.assertEqual(len(seen), 3)
+    self.assertTrue(all(disabled for _, disabled, _ in seen))
+    self.assertEqual(seen[0][2], 'image/jpeg')
+
+  def test_detailed_jpeg_keeps_wide_screens_sharp(self):
+    from opendiveadk import screenshots  # pylint: disable=g-import-not-at-top
+
+    data = screenshots.detailed_jpeg(Image.new('RGB', (5120, 2160), 'white'))
+    with Image.open(io.BytesIO(data)) as image:
+      self.assertEqual(image.format, 'JPEG')
+      self.assertEqual(image.size, (2560, 1080))
 
 
 if __name__ == '__main__':

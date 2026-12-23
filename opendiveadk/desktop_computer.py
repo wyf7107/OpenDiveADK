@@ -215,6 +215,26 @@ class DesktopComputer(base_computer.BaseComputer):
     return data
 
 
+  async def detailed_screenshot(self) -> bytes:
+    """A sharp JPEG of the screen (see screenshots.detailed_jpeg)."""
+    width, height = await self.screen_size()
+    return await asyncio.to_thread(
+        _capture_detailed_jpeg, self._platform, width, height,
+        self._guard.rect_tuple())
+
+
+def _capture_detailed_jpeg(
+    platform: platforms.Platform,
+    width: int,
+    height: int,
+    hide_rect: tuple[float, float, float, float] | None = None,
+) -> bytes:
+  image, excluded = platform.grab_screen()
+  if not excluded:
+    image = screenshots.mask_region(image, hide_rect, (width, height))
+  return screenshots.detailed_jpeg(image)
+
+
 def _paste_with_clipboard(platform: platforms.Platform, text: str) -> None:
   """Pastes `text` with the OS paste shortcut, then restores the clipboard."""
   try:

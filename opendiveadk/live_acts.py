@@ -214,35 +214,75 @@ def parse_located_box(text: str) -> tuple[bool, tuple[float, float] | None]:
   return False, None
 
 
+# The locator must never hold the conversation: past this, the voice
+# model's own point is used (it is close enough for most targets).
+LOCATOR_TIMEOUT_S = 6.0
+# Ground clicks only when the voice model's frames are this many times
+# smaller than the screen (5K and ultrawide screens): on ordinary screens
+# its own points are accurate and the extra model call only costs time.
+LOCATOR_MIN_DOWNSCALE = 2.0
+
+
+def _image_mime(data: bytes) -> str:
+  return 'image/jpeg' if data[:2] == b'\xff\xd8' else 'image/png'
+
+
 def make_screen_locator(
     api_key: str, model_getter: Callable[[], str]
 ) -> Locator:
-  """Returns an async locator backed by the dedicated `screen_model`."""
+  """Returns an async locator backed by the dedicated `screen_model`.
+
+  Fast by design: minimal thinking (the cheapest level the model accepts,
+  learned once per model), no automatic function calling, and a hard time
+  limit enforced by the caller.
+  """
   client_holder: list[Any] = []
 
-  def _locate_sync(png: bytes, target: str) -> tuple[bool, tuple[float, float] | None]:
-    from google import genai  # pylint: disable=g-import-not-at-top
+  def _call(image: bytes, target: str, model: str, thinking):
     from google.genai import types  # pylint: disable=g-import-not-at-top
 
-    if not client_holder:
-      client_holder.append(genai.Client(api_key=api_key))
-    model = model_getter()
-    resp = client_holder[0].models.generate_content(
+    return client_holder[0].models.generate_content(
         model=model,
         contents=[
-            types.Part.from_bytes(data=png, mime_type='image/png'),
+            types.Part.from_bytes(data=image, mime_type=_image_mime(image)),
             _LOCATE_PROMPT.format(target=target),
         ],
         config=types.GenerateContentConfig(
             response_mime_type='application/json',
             temperature=0.0,
+            thinking_config=(types.ThinkingConfig(**thinking)
+                             if thinking is not None else None),
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(
+                disable=True),
+            http_options=types.HttpOptions(
+                timeout=int(LOCATOR_TIMEOUT_S * 1000)),
         ),
     )
+
+  def _locate_sync(image: bytes, target: str
+                   ) -> tuple[bool, tuple[float, float] | None]:
+    from google import genai  # pylint: disable=g-import-not-at-top
+
+    if not client_holder:
+      client_holder.append(genai.Client(api_key=api_key))
+    model = model_getter()
+    for _ in range(3):  # At most one retry per rejected thinking setting.
+      thinking = worker_common.thinking_settings(
+          preferences.THINKING_FAST, model)
+      try:
+        resp = _call(image, target, model, thinking)
+        break
+      except Exception as e:  # pylint: disable=broad-exception-caught
+        if thinking is None or not worker_common.is_thinking_rejection(e):
+          raise
+        worker_common.reject_thinking(model, thinking)
+    else:
+      return False, None
     return parse_located_box(resp.text or '')
 
-  async def locate(png: bytes, target: str) -> tuple[float, float] | None:
+  async def locate(image: bytes, target: str) -> tuple[float, float] | None:
     started = time.monotonic()
-    found, point = await asyncio.to_thread(_locate_sync, png, target)
+    found, point = await asyncio.to_thread(_locate_sync, image, target)
     logging.info(
         'Screen locator (%s) for %r in %.2fs: %s',
         model_getter(), target, time.monotonic() - started,
@@ -267,6 +307,7 @@ class LiveActions:
       capture: Callable[[], Awaitable[bytes]] | None = None,
       platform: platforms.Platform | None = None,
       locator: Locator | None = None,
+      locator_capture: Callable[[], Awaitable[bytes]] | None = None,
   ):
     self._platform = platform or platforms.current()
     self._computer = computer
@@ -278,6 +319,8 @@ class LiveActions:
     # Screenshot PNG, to tell the model whether an action changed anything.
     self._capture = capture
     self._locator = locator
+    # A sharper screenshot for the locator (falls back to `capture`).
+    self._locator_capture = locator_capture or capture
     self._screen_allowed = False
     # (key, screen_changed, time) of the last checked action.
     self._last: tuple[tuple[Any, ...], bool | None, float] | None = None
@@ -301,25 +344,39 @@ class LiveActions:
     py = round(min(max(float(y), 0.0), GRID) / GRID * (height - 1))
     return px, py
 
+  async def _locator_helps(self) -> bool:
+    """Whether the screen is much larger than the frames the model sees."""
+    width, _ = await self._computer.screen_size()
+    return width / FRAME_WIDTH >= LOCATOR_MIN_DOWNSCALE
+
   async def _resolve_point(
       self, x: float, y: float, target: str
   ) -> tuple[float, float] | None:
-    """Uses `screen_model` to ground `target`, or falls back to (x, y)."""
+    """Uses `screen_model` to ground `target`, or falls back to (x, y).
+
+    Only on screens much larger than the video frames, and never for longer
+    than LOCATOR_TIMEOUT_S: a slow or failed lookup uses the voice model's
+    own point. Returns None only when the locator says the target is not on
+    screen.
+    """
     desc = target.strip() if target else ''
-    if not desc or self._locator is None or self._capture is None:
+    if (not desc or self._locator is None or self._locator_capture is None
+        or not await self._locator_helps()):
       return float(x), float(y)
     try:
-      png = await self._capture()
-      located = await self._locator(png, desc)
+      image = await self._locator_capture()
+      return await asyncio.wait_for(self._locator(image, desc),
+                                    timeout=LOCATOR_TIMEOUT_S)
+    except asyncio.TimeoutError:
+      logging.warning(
+          'Screen locator took over %.0f s for %r; using %.0f,%.0f',
+          LOCATOR_TIMEOUT_S, desc, x, y)
     except Exception:  # pylint: disable=broad-exception-caught
       logging.warning(
           'Screen locator failed for %r; falling back to %.0f,%.0f',
           desc, x, y, exc_info=True,
       )
-      return float(x), float(y)
-    if located is None:
-      return None
-    return located
+    return float(x), float(y)
 
   async def _signature(self) -> bytes | None:
     if self._capture is None:
@@ -499,14 +556,11 @@ class LiveActions:
       press_enter: Press Return afterwards: to submit a search or confirm a
         recipient. Never to send a message unless the user asked to send.
       target: Short description of the text field and app (e.g. "WeChat search
-        box"), used for high-precision grounding.
+        box"), shown to the user.
     """
-    point = await self._resolve_point(x, y, target)
-    if point is None:
-      return {'ok': False, 'error': (
-          f'Could not find {target!r} on screen. Make sure the app is open'
-          ' and visible (call switch_app first if needed).')}
-    gx, gy = point
+    # Text fields are large targets: the voice model's own point is
+    # accurate enough, so no grounding call (it cost 13-42 s per message).
+    gx, gy = float(x), float(y)
     px, py = await self._to_screen(gx, gy)
     label = f' {target!r}' if target.strip() else ''
     return await self._act(

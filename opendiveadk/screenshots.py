@@ -66,6 +66,25 @@ def mask_region(
   return image
 
 
+def detailed_jpeg(image: Image.Image, max_size: tuple[int, int] = (2560, 1440),
+                  quality: int = 85) -> bytes:
+  """A sharp JPEG of a full screenshot, for pinpointing small UI elements.
+
+  The video frames and worker screenshots are about 1280 px wide; on a 5K or
+  ultrawide screen that shrinks text about 4x, which makes grounding slow
+  and less accurate. JPEG keeps this larger image quick to upload.
+  """
+  image = image.convert('RGB')
+  scale = min(max_size[0] / image.width, max_size[1] / image.height, 1.0)
+  if scale < 1.0:
+    image = image.resize((max(1, round(image.width * scale)),
+                          max(1, round(image.height * scale))),
+                         Image.Resampling.LANCZOS)
+  buffer = io.BytesIO()
+  image.save(buffer, format='JPEG', quality=quality)
+  return buffer.getvalue()
+
+
 def to_jpeg(png: bytes, max_width: int = 1024, quality: int = 60) -> bytes:
   """A JPEG video frame from a screenshot PNG (Live API takes JPEG frames)."""
   with Image.open(io.BytesIO(png)) as image:

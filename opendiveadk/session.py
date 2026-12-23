@@ -93,6 +93,10 @@ class VoiceSession:
     async def capture() -> bytes:
       return (await computer.current_state()).screenshot
 
+    async def detailed_capture() -> bytes:
+      grab = getattr(computer, 'detailed_screenshot', None)
+      return await grab() if grab is not None else await capture()
+
     def send_frame(jpeg: bytes) -> None:
       if self._queue is not None:
         self._queue.send_realtime(
@@ -110,6 +114,7 @@ class VoiceSession:
         locator=live_acts.make_screen_locator(
             self._api_key, lambda: self._store.get().screen_model
         ),
+        locator_capture=detailed_capture,
     )
     logging.info('Live acts on: streaming the screen to the voice model')
     return actions, stream
