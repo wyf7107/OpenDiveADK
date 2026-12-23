@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-latest, ubuntu-22.04]
+        os: [macos-15-intel, windows-latest, ubuntu-22.04]  # Intel Mac: Apple silicon runners are often full
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
