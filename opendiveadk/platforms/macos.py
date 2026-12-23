@@ -385,6 +385,29 @@ class MacOS(platforms.Platform):
 
   # ---- Screen, clipboard, keys ---------------------------------------------
 
+  def front_window_rect(self):
+    """The frontmost normal window of another app, in points."""
+    try:
+      import Quartz  # pylint: disable=g-import-not-at-top
+
+      infos = Quartz.CGWindowListCopyWindowInfo(
+          Quartz.kCGWindowListOptionOnScreenOnly
+          | Quartz.kCGWindowListExcludeDesktopElements,
+          Quartz.kCGNullWindowID) or []
+      own = os.getpid()
+      for info in infos:  # Front to back.
+        if info.get(Quartz.kCGWindowLayer) != 0:
+          continue
+        if info.get(Quartz.kCGWindowOwnerPID) == own:
+          continue
+        bounds = info.get(Quartz.kCGWindowBounds) or {}
+        width, height = int(bounds.get('Width', 0)), int(bounds.get('Height', 0))
+        if width > 50 and height > 50:
+          return int(bounds.get('X', 0)), int(bounds.get('Y', 0)), width, height
+    except Exception:  # pylint: disable=broad-exception-caught
+      logging.debug('Could not read the front window', exc_info=True)
+    return None
+
   def grab_screen(self):
     return _grab_main_display()
 

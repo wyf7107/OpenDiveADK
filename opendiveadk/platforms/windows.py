@@ -617,6 +617,50 @@ class Windows(platforms.Platform):
 
   # ---- Screen, clipboard, keys ---------------------------------------------
 
+  def front_window_rect(self):
+    """The topmost visible app window that is not the bot, in pixels."""
+    try:
+      import ctypes  # pylint: disable=g-import-not-at-top
+      import os  # pylint: disable=g-import-not-at-top
+      from ctypes import wintypes  # pylint: disable=g-import-not-at-top
+
+      user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+      dwmapi = ctypes.windll.dwmapi  # type: ignore[attr-defined]
+      user32.GetForegroundWindow.restype = wintypes.HWND
+      user32.GetWindow.restype = wintypes.HWND
+      user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+      user32.GetWindowThreadProcessId.argtypes = [
+          wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+      user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+      user32.IsWindowVisible.argtypes = [wintypes.HWND]
+      user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+      user32.GetWindowRect.argtypes = [wintypes.HWND,
+                                       ctypes.POINTER(wintypes.RECT)]
+      dwmapi.DwmGetWindowAttribute.argtypes = [
+          wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+      own = os.getpid()
+      hwnd = user32.GetForegroundWindow()
+      for _ in range(64):  # Walk down the z-order past the bot.
+        if not hwnd:
+          return None
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if (user32.IsWindowVisible(hwnd) and pid.value != own
+            and user32.GetWindowTextLengthW(hwnd) > 0
+            and not user32.GetWindowLongW(hwnd, -20) & 0x80):
+          rect = wintypes.RECT()
+          # The visible frame, without the invisible resize border.
+          if dwmapi.DwmGetWindowAttribute(
+              hwnd, 9, ctypes.byref(rect), ctypes.sizeof(rect)) != 0:
+            user32.GetWindowRect(hwnd, ctypes.byref(rect))
+          width, height = rect.right - rect.left, rect.bottom - rect.top
+          if width > 50 and height > 50:
+            return rect.left, rect.top, width, height
+        hwnd = user32.GetWindow(hwnd, 2)  # GW_HWNDNEXT
+    except Exception:  # pylint: disable=broad-exception-caught
+      logging.debug('Could not read the front window', exc_info=True)
+    return None
+
   def exclude_window_from_capture(self, title):
     """WDA_EXCLUDEFROMCAPTURE (Windows 10 2004+): captures skip the bot."""
     try:

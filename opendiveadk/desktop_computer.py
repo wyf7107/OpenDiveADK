@@ -215,12 +215,21 @@ class DesktopComputer(base_computer.BaseComputer):
     return data
 
 
-  async def detailed_screenshot(self) -> bytes:
-    """A sharp JPEG of the screen (see screenshots.detailed_jpeg)."""
+  async def detailed_screenshot(
+      self) -> tuple[bytes, tuple[float, float, float, float]]:
+    """A sharp JPEG of the front app window, and where it is on screen.
+
+    Returns (jpeg, box), box = (left, top, right, bottom) as fractions of
+    the screen. Cropping to the window makes a small dialog fill the image
+    (on a 5120 px screen a login window is a few percent of it), which
+    makes finding a button faster and more accurate. Falls back to the
+    whole screen when the window is unknown or nearly fills the screen.
+    """
     width, height = await self.screen_size()
+    rect = await asyncio.to_thread(self._platform.front_window_rect)
     return await asyncio.to_thread(
         _capture_detailed_jpeg, self._platform, width, height,
-        self._guard.rect_tuple())
+        self._guard.rect_tuple(), rect)
 
 
 def _capture_detailed_jpeg(
@@ -228,11 +237,18 @@ def _capture_detailed_jpeg(
     width: int,
     height: int,
     hide_rect: tuple[float, float, float, float] | None = None,
-) -> bytes:
+    front_rect: tuple[int, int, int, int] | None = None,
+) -> tuple[bytes, tuple[float, float, float, float]]:
   image, excluded = platform.grab_screen()
   if not excluded:
     image = screenshots.mask_region(image, hide_rect, (width, height))
-  return screenshots.detailed_jpeg(image)
+  box = screenshots.crop_box(front_rect, (width, height))
+  if box != (0.0, 0.0, 1.0, 1.0):
+    image = image.crop((round(box[0] * image.width),
+                        round(box[1] * image.height),
+                        round(box[2] * image.width),
+                        round(box[3] * image.height)))
+  return screenshots.detailed_jpeg(image), box
 
 
 def _paste_with_clipboard(platform: platforms.Platform, text: str) -> None:

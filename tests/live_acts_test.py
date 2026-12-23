@@ -425,6 +425,41 @@ class LiveActionsTest(unittest.IsolatedAsyncioTestCase):
     self.assertFalse(result['ok'])
     self.assertIn('Open windows', result['error'])
 
+  def test_crop_box_and_mapping_back(self):
+    from opendiveadk import screenshots  # pylint: disable=g-import-not-at-top
+
+    screen = (5120, 2160)
+    # A small login window in the middle of an ultrawide screen.
+    box = screenshots.crop_box((2400, 800, 320, 440), screen)
+    self.assertAlmostEqual(box[0], (2400 - 24) / 5120)
+    self.assertAlmostEqual(box[3], (800 + 440 + 24) / 2160)
+    # Center of the crop maps to the center of the window on screen.
+    x, y = live_acts.to_screen_grid((500.0, 500.0), box)
+    self.assertAlmostEqual(x, (2400 + 160) / 5120 * 1000, delta=0.5)
+    self.assertAlmostEqual(y, (800 + 220) / 2160 * 1000, delta=0.5)
+    # No crop for unknown, tiny or nearly full-screen windows.
+    full = (0.0, 0.0, 1.0, 1.0)
+    self.assertEqual(screenshots.crop_box(None, screen), full)
+    self.assertEqual(screenshots.crop_box((0, 0, 40, 40), screen), full)
+    self.assertEqual(screenshots.crop_box((0, 0, 5120, 2100), screen), full)
+
+  @mock.patch('opendiveadk.live_acts.LOCATOR_MIN_DOWNSCALE', 0.0)
+  async def test_locator_on_a_cropped_window(self):
+    async def locator(image, target):
+      return (500.0, 500.0)  # Center of the cropped image.
+
+    async def crop_capture():
+      return b'img', (0.25, 0.5, 0.75, 1.0)
+
+    self.store.set('approval_mode', preferences.APPROVAL_TURBO)
+    actions = live_acts.LiveActions(
+        computer=self.computer, store=self.store, confirmer=_Confirmer(True),
+        run_script_tool=self.run_script, locator=locator,
+        locator_capture=crop_capture)
+    await actions.click(100, 100, target='Log In button')
+    # Grid point (500, 750) on a 1441x901 screen.
+    self.assertEqual(self.computer.calls, [('click', 720, 675, 1)])
+
   def test_detailed_jpeg_keeps_wide_screens_sharp(self):
     from opendiveadk import screenshots  # pylint: disable=g-import-not-at-top
 

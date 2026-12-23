@@ -66,6 +66,26 @@ def mask_region(
   return image
 
 
+def crop_box(rect: tuple[int, int, int, int] | None,
+             screen: tuple[int, int],
+             padding: int = 24) -> tuple[float, float, float, float]:
+  """The locator crop as screen fractions; the whole screen if unhelpful."""
+  full = (0.0, 0.0, 1.0, 1.0)
+  if rect is None or screen[0] <= 0 or screen[1] <= 0:
+    return full
+  x, y, w, h = rect
+  left = max(0, x - padding)
+  top = max(0, y - padding)
+  right = min(screen[0], x + w + padding)
+  bottom = min(screen[1], y + h + padding)
+  if right - left < 100 or bottom - top < 100:
+    return full
+  if (right - left) * (bottom - top) > 0.8 * screen[0] * screen[1]:
+    return full  # A (nearly) maximized window: no gain from cropping.
+  return (left / screen[0], top / screen[1], right / screen[0],
+          bottom / screen[1])
+
+
 def detailed_jpeg(image: Image.Image, max_size: tuple[int, int] = (2560, 1440),
                   quality: int = 85) -> bytes:
   """A sharp JPEG of a full screenshot, for pinpointing small UI elements.

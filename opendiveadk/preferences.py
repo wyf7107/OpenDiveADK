@@ -67,6 +67,9 @@ class Preferences:
     thinking: One of THINKING_LEVELS, for the worker models.
     input_device: Microphone name, or DEFAULT_INPUT_DEVICE for system default.
     voice_name: Prebuilt Gemini Live voice name (e.g. 'Puck', 'Aoede').
+    locator_model: Fast vision model that pinpoints click targets; picked
+      automatically (the newest Flash-Lite this key can use). Empty means
+      use screen_model.
   """
 
   approval_mode: str
@@ -78,6 +81,7 @@ class Preferences:
   thinking: str = THINKING_FAST
   input_device: str = DEFAULT_INPUT_DEVICE
   voice_name: str = DEFAULT_VOICE_NAME
+  locator_model: str = ''
 
 
 class PreferenceStore:

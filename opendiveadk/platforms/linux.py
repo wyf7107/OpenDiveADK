@@ -463,6 +463,31 @@ class Linux(platforms.Platform):
 
   # ---- Screen, clipboard, keys ---------------------------------------------
 
+  def front_window_rect(self):
+    """The active window from xdotool, in pixels (None for this app)."""
+    if not shutil.which('xdotool'):
+      return None
+    try:
+      import os  # pylint: disable=g-import-not-at-top
+
+      pid = subprocess.run(['xdotool', 'getactivewindow', 'getwindowpid'],
+                           capture_output=True, text=True, timeout=3,
+                           check=False).stdout.strip()
+      if pid == str(os.getpid()):
+        return None
+      out = subprocess.run(
+          ['xdotool', 'getactivewindow', 'getwindowgeometry', '--shell'],
+          capture_output=True, text=True, timeout=3, check=False).stdout
+      values = dict(line.split('=', 1) for line in out.splitlines()
+                    if '=' in line)
+      x, y = int(values['X']), int(values['Y'])
+      width, height = int(values['WIDTH']), int(values['HEIGHT'])
+      if width > 50 and height > 50:
+        return x, y, width, height
+    except Exception:  # pylint: disable=broad-exception-caught
+      logging.debug('Could not read the front window', exc_info=True)
+    return None
+
   def grab_screen(self):
     from PIL import Image  # pylint: disable=g-import-not-at-top
     from PIL import ImageGrab  # pylint: disable=g-import-not-at-top

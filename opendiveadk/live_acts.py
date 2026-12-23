@@ -225,6 +225,15 @@ LOCATOR_MIN_DOWNSCALE = 2.0
 _LOCATOR_HTTP_TIMEOUT_MS = 10_000
 
 
+def to_screen_grid(point: tuple[float, float],
+                   box: tuple[float, float, float, float]
+                   ) -> tuple[float, float]:
+  """A 0-1000 point on a cropped image -> the 0-1000 grid of the screen."""
+  left, top, right, bottom = box
+  return (GRID * left + point[0] * (right - left),
+          GRID * top + point[1] * (bottom - top))
+
+
 def _image_mime(data: bytes) -> str:
   return 'image/jpeg' if data[:2] == b'\xff\xd8' else 'image/png'
 
@@ -310,7 +319,7 @@ class LiveActions:
       capture: Callable[[], Awaitable[bytes]] | None = None,
       platform: platforms.Platform | None = None,
       locator: Locator | None = None,
-      locator_capture: Callable[[], Awaitable[bytes]] | None = None,
+      locator_capture: Callable[[], Awaitable[Any]] | None = None,
   ):
     self._platform = platform or platforms.current()
     self._computer = computer
@@ -367,9 +376,15 @@ class LiveActions:
         or not await self._locator_helps()):
       return float(x), float(y)
     try:
-      image = await self._locator_capture()
-      return await asyncio.wait_for(self._locator(image, desc),
-                                    timeout=LOCATOR_TIMEOUT_S)
+      captured = await self._locator_capture()
+      # A capture may be (image, crop box as screen fractions) or bytes.
+      image, box = (captured if isinstance(captured, tuple)
+                    else (captured, (0.0, 0.0, 1.0, 1.0)))
+      located = await asyncio.wait_for(self._locator(image, desc),
+                                       timeout=LOCATOR_TIMEOUT_S)
+      if located is None:
+        return None
+      return to_screen_grid(located, box)
     except asyncio.TimeoutError:
       logging.warning(
           'Screen locator took over %.0f s for %r; using %.0f,%.0f',

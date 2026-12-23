@@ -106,7 +106,7 @@ class VoiceSession:
     async def capture() -> bytes:
       return (await computer.current_state()).screenshot
 
-    async def detailed_capture() -> bytes:
+    async def detailed_capture():
       grab = getattr(computer, 'detailed_screenshot', None)
       return await grab() if grab is not None else await capture()
 
@@ -125,7 +125,9 @@ class VoiceSession:
         on_progress=self._tracker.worker_progress,
         capture=capture,
         locator=live_acts.make_screen_locator(
-            self._api_key, lambda: self._store.get().screen_model
+            self._api_key,
+            lambda: (self._store.get().locator_model
+                     or self._store.get().screen_model),
         ),
         locator_capture=detailed_capture,
     )

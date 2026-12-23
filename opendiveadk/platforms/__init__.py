@@ -187,6 +187,13 @@ class Platform:
     """The main display and whether the bot window was left out of it."""
     raise NotImplementedError
 
+  def front_window_rect(self) -> tuple[int, int, int, int] | None:
+    """The frontmost app window (not this app's own) as (x, y, w, h).
+
+    In the same units as pyautogui's screen size. None if unknown.
+    """
+    return None
+
   def exclude_window_from_capture(self, title: str) -> bool:
     """Asks the OS to leave the bot window out of screen captures."""
     del title

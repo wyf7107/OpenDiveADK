@@ -153,6 +153,12 @@ class Controller:
             '%s %s is not available to this key; using %s', key, current, best
         )
         self._store.set(key, best)
+    # Pinpointing a button needs a fast model, not a deep one: the newest
+    # Flash-Lite answers in 1-2 s where a Flash model often takes 6-40 s.
+    lite = [name for name in self._model_choices.screen if 'lite' in name]
+    fastest = models.best_model(tuple(lite), prefer='flash-lite')
+    if fastest and prefs.locator_model != fastest:
+      self._store.set('locator_model', fastest)
     self.emit(self.preferences_message())
 
   def _on_preference_changed(
