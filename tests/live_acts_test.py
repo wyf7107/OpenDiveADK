@@ -410,6 +410,21 @@ class LiveActionsTest(unittest.IsolatedAsyncioTestCase):
     self.assertTrue(all(disabled for _, disabled, _ in seen))
     self.assertEqual(seen[0][2], 'image/jpeg')
 
+  async def test_switch_app_reports_the_window_in_front(self):
+    import subprocess  # pylint: disable=g-import-not-at-top
+
+    done = subprocess.CompletedProcess([], 0, 'in_front: Weixin - 微信\n', '')
+    actions = self._actions_with_locator(None)
+    with mock.patch('opendiveadk.platforms.run_command', return_value=done):
+      result = await actions.switch_app('WeChat')
+    self.assertEqual(result.get('in_front'), 'Weixin - 微信')
+    failed = subprocess.CompletedProcess(
+        [], 1, '', 'No open window matches "WeChat". Open windows: Weixin.')
+    with mock.patch('opendiveadk.platforms.run_command', return_value=failed):
+      result = await actions.switch_app('WeChat Desktop')
+    self.assertFalse(result['ok'])
+    self.assertIn('Open windows', result['error'])
+
   def test_detailed_jpeg_keeps_wide_screens_sharp(self):
     from opendiveadk import screenshots  # pylint: disable=g-import-not-at-top
 

@@ -22,7 +22,45 @@ Add-Type -Namespace OD -Name Win -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int n);
 [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
 [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, int f, IntPtr e);
+'@
+# Every visible top-level app window (not just each process's "main" one,
+# which misses login and secondary windows).
+Add-Type @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public class ODWindows {
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int size);
+  public class Info { public IntPtr Handle; public uint Pid; public string Title; }
+  public static List<Info> List() {
+    var result = new List<Info>();
+    EnumWindows(delegate(IntPtr h, IntPtr l) {
+      if (!IsWindowVisible(h)) return true;
+      if (GetWindow(h, 4) != IntPtr.Zero) return true;            // Owned popup.
+      if ((GetWindowLong(h, -20) & 0x80) != 0) return true;        // Tool window.
+      int cloaked = 0;
+      if (DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+      var sb = new StringBuilder(512);
+      GetWindowText(h, sb, sb.Capacity);
+      if (sb.Length == 0) return true;
+      uint pid; GetWindowThreadProcessId(h, out pid);
+      result.Add(new Info { Handle = h, Pid = pid, Title = sb.ToString() });
+      return true;
+    }, IntPtr.Zero);
+    return result;
+  }
+}
 '@
 function Test-Contains([string]$text, [string]$part) {
   return ($text -and $part -and
@@ -35,68 +73,120 @@ function Get-AppLabel($p) {
   return $p.ProcessName
 }
 $_BROWSER_PROCS = @('chrome', 'msedge', 'firefox', 'brave', 'opera', 'vivaldi', 'arc')
-function Find-AppProcess([string]$n) {
+function Get-AppWindows {
+  # Reading a process's description is slow: once per process.
+  $info = @{}
+  foreach ($w in [ODWindows]::List()) {
+    if ($w.Title -eq 'OpenDiveADK') { continue }
+    $id = [int]$w.Pid
+    if (-not $info.ContainsKey($id)) {
+      $p = $null
+      try { $p = Get-Process -Id $id -ErrorAction Stop } catch {}
+      if ($p) { $info[$id] = @($p.ProcessName, (Get-AppLabel $p)) }
+      else { $info[$id] = @('', '') }
+    }
+    [pscustomobject]@{ H = $w.Handle; Pid = $id; Name = $info[$id][0];
+                       Label = $info[$id][1]; Title = $w.Title }
+  }
+}
+function Find-AppWindow([string]$n) {
   $n = $n.Trim()
   if (-not $n) { return $null }
   $short = $n -replace '\s', ''
-  $windows = @(Get-Process | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })
-  foreach ($p in $windows) {
-    if ($p.ProcessName -ieq $n -or $p.ProcessName -ieq $short) { return $p }
-  }
-  # Reading a process's description is slow: read each one once.
-  $labeled = @($windows | ForEach-Object { [pscustomobject]@{ P = $_; L = (Get-AppLabel $_) } })
-  foreach ($x in $labeled) { if ($x.L -ieq $n) { return $x.P } }
-  foreach ($x in $labeled) { if (Test-Contains $x.L $n) { return $x.P } }
-  # Match window title last, skipping browsers so a tab mentioning another app
+  $all = @(Get-AppWindows)
+  foreach ($w in $all) { if ($w.Name -ieq $n -or $w.Name -ieq $short) { return $w } }
+  foreach ($w in $all) { if ($w.Label -ieq $n -or $w.Title -ieq $n) { return $w } }
+  foreach ($w in $all) { if (Test-Contains $w.Label $n) { return $w } }
+  # Window titles last, skipping browsers so a tab mentioning another app
   # (e.g. "WeChat" in Chrome) never hijacks switching to that app.
-  foreach ($p in $windows) {
-    if ($_BROWSER_PROCS -contains $p.ProcessName.ToLower()) { continue }
-    if (Test-Contains $p.MainWindowTitle $n) { return $p }
+  foreach ($w in $all) {
+    if ($_BROWSER_PROCS -contains $w.Name.ToLower()) { continue }
+    if (Test-Contains $w.Title $n) { return $w }
   }
   return $null
 }
-function Show-AppWindow($p) {
-  $h = $p.MainWindowHandle
+function Get-WindowList {
+  $names = @(Get-AppWindows | ForEach-Object {
+    if ($_.Label -and $_.Title -ne $_.Label) { $_.Label + ' (' + $_.Title + ')' }
+    else { $_.Title }
+  } | Select-Object -Unique -First 15)
+  return ($names -join '; ')
+}
+function Show-AppWindow($w) {
+  $h = $w.H
   if ([OD.Win]::IsIconic($h)) { [void][OD.Win]::ShowWindowAsync($h, 9) }
   # Windows only lets the process that got the last input change the
   # foreground window; a tap of Alt counts as input.
   [OD.Win]::keybd_event(0x12, 0, 0, [IntPtr]::Zero)
   [OD.Win]::keybd_event(0x12, 0, 2, [IntPtr]::Zero)
   [void][OD.Win]::SetForegroundWindow($h)
+  Start-Sleep -Milliseconds 250
+  [uint32]$front = 0
+  [void][OD.Win]::GetWindowThreadProcessId([OD.Win]::GetForegroundWindow(), [ref]$front)
+  return ([int]$front -eq $w.Pid)
+}
+function Test-BrowserShortcut([string]$path) {
+  try {
+    $target = (New-Object -ComObject WScript.Shell).CreateShortcut($path).TargetPath
+    return ($target -match '(?i)chrome|msedge|firefox|brave|opera|vivaldi')
+  } catch { return $false }
 }
 function Start-NamedApp([string]$n) {
+  # Exact names first. Partial matches never pick browser web-app
+  # shortcuts (e.g. a "WeChat" site installed from Chrome), which would
+  # open the browser instead of the app.
   $app = $null
   try {
     $apps = @(Get-StartApps)
     $app = $apps | Where-Object { $_.Name -ieq $n } | Select-Object -First 1
     if (-not $app) {
-      $app = $apps | Where-Object { Test-Contains $_.Name $n } |
+      $app = $apps | Where-Object { $_.AppID -notmatch '_crx_' -and (Test-Contains $_.Name $n) } |
         Select-Object -First 1
     }
   } catch {}
-  if ($app) { Start-Process ('shell:AppsFolder\' + $app.AppID); return }
+  if ($app) { Start-Process ('shell:AppsFolder\' + $app.AppID); return $true }
+  $links = @()
   foreach ($root in @(
       "$env:ProgramData\Microsoft\Windows\Start Menu\Programs",
       "$env:APPDATA\Microsoft\Windows\Start Menu\Programs")) {
     if (Test-Path $root) {
-      $lnk = Get-ChildItem -Path $root -Filter '*.lnk' -Recurse -ErrorAction SilentlyContinue |
-        Where-Object { Test-Contains $_.BaseName $n } | Select-Object -First 1
-      if ($lnk) { Start-Process $lnk.FullName; return }
+      $links += @(Get-ChildItem -Path $root -Filter '*.lnk' -Recurse -ErrorAction SilentlyContinue)
     }
   }
-  try { Start-Process $n } catch { Start-Process ($n -replace '\s', '') }
+  $lnk = $links | Where-Object { $_.BaseName -ieq $n } | Select-Object -First 1
+  if (-not $lnk) {
+    $lnk = $links | Where-Object { (Test-Contains $_.BaseName $n) -and
+                                   -not (Test-BrowserShortcut $_.FullName) } |
+      Select-Object -First 1
+  }
+  if ($lnk) { Start-Process $lnk.FullName; return $true }
+  foreach ($cmd in @($n, ($n -replace '\s', ''))) {
+    try { Start-Process $cmd -ErrorAction Stop; return $true } catch {}
+  }
+  return $false
 }
 function Use-App([string]$n) {
+  # Brings the app's window to the front, starting the app if needed, and
+  # says which window is in front. Fails with the open windows listed, so
+  # the caller can retry with the name Windows uses (e.g. "Weixin").
   if (-not $n) { return }
-  $p = Find-AppProcess $n
-  if (-not $p) {
-    Start-NamedApp $n
-    for ($i = 0; $i -lt 20 -and -not $p; $i++) {
-      Start-Sleep -Milliseconds 250
-      $p = Find-AppProcess $n
+  $w = Find-AppWindow $n
+  if (-not $w) {
+    if (Start-NamedApp $n) {
+      for ($i = 0; $i -lt 24 -and -not $w; $i++) {
+        Start-Sleep -Milliseconds 250
+        $w = Find-AppWindow $n
+      }
     }
   }
-  if ($p) { Show-AppWindow $p; Start-Sleep -Milliseconds 300 }
+  if (-not $w) {
+    throw ('No open window matches "' + $n + '". Open windows: ' +
+           (Get-WindowList) + '. Retry with one of these names.')
+  }
+  if (-not (Show-AppWindow $w) -and -not (Show-AppWindow $w)) {
+    throw ('Windows did not bring "' + $w.Title + '" to the front.')
+  }
+  return ('in_front: ' + $w.Label + ' - ' + $w.Title)
 }
 """
 
@@ -120,14 +210,16 @@ if ($browser) {
 """
 
 _QUIT_APP = _APP_HELPERS + r"""
-$p = Find-AppProcess $argv[0]
-if (-not $p) { throw ('App is not running: ' + $argv[0]) }
-[void]$p.CloseMainWindow()
+$w = Find-AppWindow $argv[0]
+if (-not $w) { throw ('App is not running: ' + $argv[0]) }
+[void](Get-Process -Id $w.Pid).CloseMainWindow()
 """
 
 _LIST_APPS = _APP_HELPERS + r"""
-Get-Process | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } |
-  ForEach-Object { Get-AppLabel $_ } | Sort-Object -Unique
+Get-AppWindows | ForEach-Object {
+  if ($_.Label -and $_.Title -ne $_.Label) { $_.Label + ' (' + $_.Title + ')' }
+  else { $_.Title }
+} | Sort-Object -Unique
 """
 
 _SEARCH_FILES = r"""
@@ -225,7 +317,7 @@ function Invoke-Element($e) {
 
 _UI = _APP_HELPERS + _UIA + r"""
 $appName, $mode, $roleName, $elementName, $newValue, $maxItems = $argv
-Use-App $appName
+$null = Use-App $appName
 $win = Get-FrontWindow
 $all = $win.FindAll($Scope::Descendants, $True_)
 $found = 0
@@ -280,7 +372,7 @@ function Get-MenuBar($win) {
 """
 
 _LIST_MENUS = _APP_HELPERS + _UIA + _MENU_HELPERS + r"""
-Use-App $argv[0]
+$null = Use-App $argv[0]
 $bar = Get-MenuBar (Get-FrontWindow)
 $out = New-Object System.Text.StringBuilder
 $cond = New-Object System.Windows.Automation.PropertyCondition(
@@ -309,7 +401,7 @@ $out.ToString()
 _CLICK_MENU = _APP_HELPERS + _UIA + _MENU_HELPERS + r"""
 $appName = $argv[0]
 $path = @($argv | Select-Object -Skip 1)
-Use-App $appName
+$null = Use-App $appName
 $scopeEl = Get-MenuBar (Get-FrontWindow)
 for ($i = 0; $i -lt $path.Count; $i++) {
   $want = $path[$i]
@@ -336,7 +428,7 @@ for ($i = 0; $i -lt $path.Count; $i++) {
 """
 
 _SEND_KEYS = _APP_HELPERS + r"""
-Use-App $argv[0]
+$null = Use-App $argv[0]
 Add-Type -AssemblyName System.Windows.Forms
 [System.Windows.Forms.SendKeys]::SendWait($argv[1])
 """

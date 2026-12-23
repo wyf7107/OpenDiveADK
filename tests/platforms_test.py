@@ -100,11 +100,23 @@ class WindowsTest(unittest.TestCase):
                  _WIN.quit_app_argv('Google Chrome')):
       script, args = windows.decode_powershell(argv)
       self.assertEqual(args, ['Google Chrome'])
-      self.assertIn('Find-AppProcess', script)
+      self.assertIn('Find-AppWindow', script)
       self.assertIn('_BROWSER_PROCS', script)
     script, args = windows.decode_powershell(
         _WIN.open_url_argv('https://a.com', 'Microsoft Edge'))
     self.assertEqual(args, ['https://a.com', 'Microsoft Edge'])
+
+  def test_acting_scripts_do_not_print_the_switch_line(self):
+    for argv in (_WIN.ui_argv('Notepad', 'read', '', '', '', 5),
+                 _WIN.list_menus_argv('Notepad'),
+                 _WIN.click_menu_argv('Notepad', ['File', 'Save']),
+                 _WIN.shortcut_argv('Notepad', 's', ['control'])):
+      script, _ = windows.decode_powershell(argv)
+      self.assertIn('$null = Use-App', script)
+    script, _ = windows.decode_powershell(_WIN.open_app_argv('WeChat'))
+    self.assertIn('\nUse-App $argv[0]', script)
+    # Partial Start-menu matches skip browser web-app shortcuts.
+    self.assertIn("_crx_", script)
 
   def test_ui_and_menus(self):
     script, args = windows.decode_powershell(

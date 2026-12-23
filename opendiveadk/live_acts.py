@@ -626,7 +626,13 @@ class LiveActions:
       if completed.returncode != 0:
         return {'ok': False,
                 'error': completed.stderr.strip() or 'Could not open it.'}
-      return {'ok': True}
+      result: dict[str, Any] = {'ok': True}
+      # Windows reports which window ended up in front, so a wrong match
+      # is visible to the model instead of a silent "ok".
+      for line in (completed.stdout or '').splitlines():
+        if line.startswith('in_front: '):
+          result['in_front'] = line[len('in_front: '):].strip()
+      return result
 
     return await self._act(f'Switching to {app_name}', run,
                            needs_screen=False,
